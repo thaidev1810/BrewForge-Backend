@@ -42,11 +42,15 @@ public sealed class CoursesController(CourseService courses) : ControllerBase
     public Task<IReadOnlyList<CourseModuleDto>> Modules(long id, CancellationToken cancellationToken) =>
         courses.GetModulesAsync(id, cancellationToken);
 
-    /// <summary><c>?q=&amp;page=&amp;size=&amp;sort=</c>. The active trainers for a session, each flagged eligible (BR-34) or with the reason they are not.</summary>
+    /// <summary>
+    /// <c>?q=&amp;branchId=&amp;page=&amp;size=&amp;sort=</c>; <c>branchId</c> is the branch of the class.
+    /// The active trainers for a session, each flagged eligible (BR-34, and of that branch or of none)
+    /// or with the reason they are not.
+    /// </summary>
     [HttpGet("{id:long}/eligible-trainers"), AuthorizeRoles(RoleName.Trainer, RoleName.TrainingManager)]
     public Task<PagedResult<TrainerOptionDto>> EligibleTrainers(long id, [FromQuery] PageQuery paging,
-        [FromQuery] string? q, CancellationToken cancellationToken) =>
-        courses.EligibleTrainersAsync(id, paging, q, cancellationToken);
+        [FromQuery] string? q, [FromQuery] long? branchId, CancellationToken cancellationToken) =>
+        courses.EligibleTrainersAsync(id, paging, q, branchId, cancellationToken);
 
     [HttpGet("{id:long}/quiz"), Authorize(Policy = Policies.Trainer)]
     public Task<QuizDto> GetQuiz(long id, CancellationToken cancellationToken) =>
