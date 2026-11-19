@@ -9,6 +9,7 @@ public static class AuditActions
     public const string Login = "LOGIN";
     public const string Logout = "LOGOUT";
     public const string Revoke = "REVOKE";
+    public const string RefreshReuseDetected = "REFRESH_REUSE";
 
     public const string Validate = "VALIDATE";
     public const string Submit = "SUBMIT";
@@ -61,6 +62,7 @@ public static class AuditActions
     public const string Open = "OPEN";
     public const string Close = "CLOSE";
     public const string Assign = "ASSIGN";
+    public const string Exempt = "EXEMPT";
 
     /// <summary>A learner was told their course is due soon. Said once per enrolment; the entry is the record of it.</summary>
     public const string RemindDue = "REMIND_DUE";

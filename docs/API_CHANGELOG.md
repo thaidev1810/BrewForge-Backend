@@ -15,6 +15,166 @@ Lỗi nghiệp vụ trả về `409` với envelope chuẩn, trường `rule` ch
 
 ---
 
+## 2026-11-18 — BE-02 → BE-05: impact cũ, mã lỗi phiên, thông tin bản chạy, tham chiếu thông báo
+
+### ⚠️ Breaking (hành vi)
+
+- **BE-02 — `POST /impact-analysis/{runId}/commit` từ chối kết quả xem trước đã cũ.** Nếu từ lúc phân tích tới lúc
+  commit, tập bị ảnh hưởng đã đổi (vd. có chứng chỉ mới được cấp, hoặc một run khác của cùng thay đổi đã commit trước)
+  → `409`, `rule: "IMPACT_STALE"`, **không áp dụng gì**. `details[]` mỗi dòng `{ field: "affected", issue:
+  "<Entity> <id>: NEWLY_AFFECTED | NO_LONGER_AFFECTED" }` (`Entity` = `Course` / `Certificate` / `BranchLaunchStatus`).
+  FE: báo người dùng, gọi lại `POST /impact-analysis` để có run mới, cho xem lại rồi mới commit run mới. Trước đây
+  commit tự tính lại và áp dụng luôn.
+- **BE-03 — token refresh đã dùng mà bị gửi lại sau 30 giây ⇒ đăng xuất mọi phiên của tài khoản** (`rule:
+  "TOKEN_REUSED"`). Cả access token và refresh token mới nhất cũng hết hiệu lực (`SESSION_REVOKED`). Người dùng phải
+  đăng nhập lại.
+
+### Mới
+
+| Endpoint / trường | Ai dùng | Mô tả |
+|---|---|---|
+| `rule` trong mọi `401` | FE | Lý do chưa/không còn đăng nhập (bảng dưới). Không có token → `rule: null`. `403` (đã đăng nhập, thiếu quyền) không dùng các mã này. |
+| `GET /system/info` | ai cũng gọi được (không cần token) | `{ application, version, commit, environment, startedAt, database: { reachable, latestScript, expectedScripts, appliedScripts, missing[], changed[] }, ready }`. `ready = true` khi DB trả lời và có **đủ** mọi script migration của bản build, không script nào bị sửa. Không chứa secret/connection string. |
+| `referenceType`, `referenceId`, `context` trong `GET /me/notifications` | mọi role | Đối tượng thông báo nói tới. `referenceType` ∈ `ENROLLMENT`, `CERTIFICATE`, `COURSE`, `PRACTICAL_SCHEDULE`, `TRAINING_CLASS`, `BRANCH_AUDIT`, `RECIPE_FEEDBACK`, `PILOT`, `RECIPE`; mở bằng endpoint GET tương ứng (vd. `ENROLLMENT` → `GET /enrollments/{id}`). `context` = mọi id kèm theo (vd. `{ branchId, recipeId, recipeVersionId }`). Thông báo cũ: cả ba `null`. |
+
+**Mã `rule` của 401 (BE-03):**
+
+| `rule` | Khi nào | FE làm gì |
+|---|---|---|
+| `TOKEN_EXPIRED` | Access token hết hạn | Gọi `POST /auth/refresh` rồi gửi lại request |
+| `TOKEN_INVALID` | Token sai/hỏng/sai chữ ký, hoặc refresh token hết hạn | Về màn đăng nhập |
+| `TOKEN_REVOKED` | Refresh token đã logout | Về màn đăng nhập |
+| `TOKEN_ALREADY_USED` | Refresh token vừa được một request khác dùng (gửi trùng, retry khi timeout, trong 30 giây) | **Không** đăng xuất: dùng cặp token request kia nhận được (FE nên gom refresh thành một request duy nhất) |
+| `TOKEN_REUSED` | Refresh token đã dùng bị gửi lại sau 30 giây (nghi bị lộ) | Về màn đăng nhập; mọi phiên đã bị thu hồi |
+| `SESSION_REVOKED` | Đổi mật khẩu / role / chi nhánh / trạng thái sau khi token được cấp | Về màn đăng nhập (đăng nhập lại nhận quyền mới) |
+| `ACCOUNT_INACTIVE` | Tài khoản bị vô hiệu hóa | Về màn đăng nhập, báo tài khoản bị khóa |
+
+Chính sách phiên: logout chỉ thu hồi **refresh token** của phiên đó (access token còn tối đa 15 phút); đổi mật khẩu,
+role, chi nhánh hoặc khóa tài khoản thu hồi **mọi** phiên ngay ở request kế tiếp.
+
+### Thay đổi hành vi
+
+- **BE-02**: commit đồng thời của cùng run → một `200`, một `IMPACT_ALREADY_COMMITTED` (như cũ); commit đồng thời của
+  hai run khác nhau cùng một thay đổi → chạy lần lượt, run sau nhận `IMPACT_STALE`. Lỗi giữa chừng không để lại cập
+  nhật dở dang.
+- **BE-05**: bộ nhắc hạn học (`TrainingReminderScheduler`) chạy song song (nhiều instance) không gửi trùng.
+- Mở đối tượng từ thông báo đi qua endpoint của đối tượng, nên vẫn kiểm quyền/chi nhánh: mất quyền → `403`/`404`,
+  đối tượng không còn → `404`; FE chỉ hiện nội dung thông báo.
+
+### Dữ liệu / triển khai
+
+- Migration `022_schema_script_log.sql` (bảng ghi script đã chạy, phục vụ `/system/info`) và
+  `023_notification_reference.sql` (3 cột mới của `notification`). Tự chạy khi API khởi động với
+  `Database:InitializeOnStartup = true`.
+- Khi build không có thư mục `.git` (vd. Docker), đặt biến môi trường `BREWFORGE_COMMIT=<sha>` để `/system/info` báo
+  đúng commit.
+
+---
+
+## 2026-11-18 — Học công thức (PRODUCT) không cần xong hội nhập (INDUCTION)
+
+Nhân viên mới **học SOP công thức ngay**, song song với khóa hội nhập; không còn phải có chứng chỉ hội nhập trước.
+Cả hai khóa vẫn **bắt buộc** với TRAINEE. Endpoint và DTO **không đổi**.
+
+### Thay đổi hành vi
+
+- Quy chế PRODUCT không còn `prerequisiteType` (trước là `"INDUCTION"`). `GET /training-regulations` và
+  `GET /training-needs` trả `prerequisiteType: null` cho PRODUCT.
+- **Lộ trình học** (`GET /learning-paths/{userId}`, `GET /me/learning-path`): stage PRODUCT có `blocked: false`;
+  khóa PRODUCT của các món chi nhánh đang bán hiện `ENROLLED`/`AVAILABLE`, không còn `BLOCKED`.
+- **Tạo nhân viên mới** giao luôn khóa INDUCTION **và** các khóa PRODUCT của chi nhánh (tự học).
+- `POST /assignments` và `POST /training-classes/{id}/open` không còn trả `409 PREREQUISITE` / `skipped.reason:
+  "PREREQUISITE"` cho khóa PRODUCT vì thiếu hội nhập.
+- Cơ chế tiên quyết **vẫn còn**: Training Manager có thể đặt lại bằng `PUT /training-regulations/{id}`
+  (`prerequisiteType: "INDUCTION"`), khi đó FE vẫn phải xử lý `PREREQUISITE`/`BLOCKED` như cũ — đừng xóa code đó.
+
+### Dữ liệu cũ
+
+Migration `021_product_without_induction.sql` bỏ tiên quyết của quy chế PRODUCT **một lần** (có ghi audit). Nhân
+viên đang chờ hội nhập chưa tự có khóa PRODUCT: gọi `POST /learning-paths/{userId}/assign` để giao các stage đã mở.
+
+---
+
+## 2026-11-05 — G-19: nghĩa vụ học lại của hành động khắc phục
+
+Sửa bug: hành động khắc phục yêu cầu học lại vẫn **đóng được nhờ lần đậu cũ**. Giờ mỗi nhân viên được nêu tên có một
+**nghĩa vụ học lại** riêng, gắn với đúng khóa/SOP và đúng **lượt học (enrollment)** được giao; chỉ lượt đó đậu **sau khi
+được giao** mới tính.
+
+### ⚠️ Breaking (hành vi)
+
+- **Nhân viên đã nghỉ / chuyển chi nhánh không còn bị bỏ qua im lặng.** Họ vẫn giữ nghĩa vụ và **chặn đóng** cho tới khi
+  Quality Auditor **miễn trừ có lý do** (endpoint mới bên dưới). Trước đây hành động đóng được luôn.
+- **Người đã đậu khóa từ trước** khi được giao học lại sẽ nhận **lượt học mới** trên cùng khóa (lượt cũ, quiz, thực hành,
+  chứng chỉ cũ vẫn giữ làm lịch sử). Trước đây họ bị báo `ALREADY_ENROLLED` và không bao giờ học lại được.
+
+### Mới
+
+| Endpoint / trường | Ai dùng | Mô tả |
+|---|---|---|
+| `POST /corrective-actions/{id}/obligations/{employeeId}/exempt` `{ reason }` | QUALITY_AUDITOR | Miễn nghĩa vụ học lại cho một nhân viên (nghỉ, chuyển…). `reason` bắt buộc (≤500), ghi audit, không hoàn tác. Trả về hành động khắc phục. |
+| `obligations[]` trong `GET /corrective-actions`, `GET /corrective-actions/{id}` và kết quả `start`/`close`/`exempt` | mọi role đọc được action | Mỗi phần tử: `{ id, employeeId, status: PENDING\|ASSIGNED\|EXEMPTED, courseId, recipeVersionId, enrollmentId, enrollmentState, assignedAt, completed, legacy, exemptReason, exemptedBy, exemptedAt }`. `completed = true` khi lượt học được giao đã đậu sau thời điểm giao, hoặc đã miễn. |
+| `results[].obligationId` trong `POST /corrective-actions/{id}/assign-retraining` | QUALITY_AUDITOR | Nghĩa vụ ứng với từng nhân viên. Các field cũ (`enrollmentIds`, `alreadyEnrolled`, `results[].outcome`) giữ nguyên. |
+
+### Thay đổi hành vi
+
+- **`POST /corrective-actions/{id}/close`** khi `retrainingRequired = true`: mỗi nhân viên phải **đậu đúng lượt học được
+  giao, sau thời điểm giao**, hoặc đã được miễn. Thiếu → `409` `RETRAINING_INCOMPLETE`, `details[]` mỗi người một dòng
+  `"employee {id}: {lý do}"` với lý do `NOT_ASSIGNED` (chưa giao), `NOT_PASSED` (đã giao, chưa đậu),
+  `LEGACY_PENDING` (dữ liệu cũ chờ đối soát). Action không yêu cầu học lại: không đổi.
+- **`assign-retraining`**: gửi lại (hoặc gửi đồng thời) không tạo nghĩa vụ hay lượt học trùng — lượt đã gắn đang học
+  được trả lại với `outcome: ALREADY_ENROLLED`. Nhân viên nghỉ/chuyển/đã miễn trả `SKIPPED` với `reasonCode`
+  `INACTIVE` / `WRONG_BRANCH` / `EXEMPTED`, nghĩa vụ **vẫn mở** nếu chưa miễn.
+- **Dữ liệu cũ**: hành động khắc phục **đang mở** tạo trước bản này được thêm nghĩa vụ `PENDING` với `legacy: true` —
+  cần giao học lại hoặc miễn trừ rồi mới đóng. Hành động đã đóng giữ nguyên, không có gì bị tự đánh dấu hoàn thành.
+
+### Chạy lại case G-19 đang FAIL
+
+1. Nhân viên có enrollment PASSED trên khóa của SOP → tạo audit trượt, `retrainingRequired: true`, nêu tên nhân viên đó.
+2. `POST …/close` → kỳ vọng `409 RETRAINING_INCOMPLETE`, detail `NOT_ASSIGNED`.
+3. `POST …/assign-retraining` với khóa của SOP → `outcome: ASSIGNED`, `enrollmentId` **khác** enrollment cũ.
+4. `POST …/close` → `409`, detail `NOT_PASSED`. Cho nhân viên học và đậu lượt mới → `close` → `200`.
+
+---
+
+## 2026-11-05 — Sửa báo cáo hao hụt nguyên liệu và đăng xuất trùng
+
+### Mới
+
+- **`GET /stock/loss-report`**: mỗi dòng có thêm `openingCountedOn` và `closingCountedOn` — ngày của hai lần kiểm kho
+  thực sự được dùng để tính dòng đó. Nên hiển thị khoảng này cạnh số liệu (ví dụ "Kiểm 01/11 → 04/11").
+
+### Thay đổi hành vi
+
+- **Báo cáo hao hụt**: tồn đầu là lần kiểm gần nhất **trước hoặc đúng** `from`; hàng nhập và số ly bán giờ được cộng từ
+  **ngày của lần kiểm đó** đến lần kiểm cuối, không còn cắt ở `from`. Trước đây hàng nhập/bán nằm giữa ngày kiểm đầu và
+  `from` bị bỏ sót nên hao hụt bị sai. Nguyên liệu mà lần kiểm đầu và cuối là cùng một lần thì không có dòng.
+- **Ngày nhập kho / kiểm kho** được so với "hôm nay" theo **giờ Việt Nam**: ghi ngày hôm nay sau 0h giờ VN không còn bị
+  báo `400` "ngày trong tương lai".
+- **Đăng xuất** (`POST /auth/logout`) bấm hai lần cùng lúc, hoặc trùng lúc đang refresh: không còn lỗi `500`, cả hai đều
+  `204`.
+
+---
+
+## 2026-11-05 — Sửa lỗi phiên đăng nhập và đóng hành động khắc phục
+
+Không đổi endpoint hay dữ liệu trả về.
+
+### Thay đổi hành vi
+
+- **Đặt lại mật khẩu** (`PUT /users/{id}` có `password`), vô hiệu hóa, đổi vai trò hoặc chi nhánh: refresh token phát hành
+  **trước** đó giờ cũng bị từ chối (`POST /auth/refresh` → `401`), không chỉ access token. Frontend xử lý như đã ghi ở
+  mục G-11: refresh `401` thì đăng xuất về trang đăng nhập.
+- **Sau khi triển khai bản này, mọi refresh token cũ bị từ chối một lần** (chúng chưa mang phiên bản bảo mật): người
+  dùng đang đăng nhập sẽ phải đăng nhập lại một lần.
+- **Admin sửa người dùng** và gửi lại `status: ACTIVE` cho người đang hoạt động: người đó **không còn bị đăng xuất**.
+  Chỉ khi trạng thái thật sự đổi (khóa ↔ mở) mới kết thúc phiên.
+- **Đóng hành động khắc phục** (`POST /corrective-actions/{id}/close`) khi yêu cầu học lại: chỉ tính lần đậu **sau khi**
+  hành động được tạo. Lần đậu từ trước khi audit trượt không còn đủ để đóng → `409` `RETRAINING_INCOMPLETE`. Lần đậu
+  trên khóa đã chuyển `OUT_OF_DATE` (do công thức ra phiên bản mới) vẫn được tính.
+
+---
+
 ## 2026-11-03 — Thông báo trong luồng mở bán món mới
 
 Không đổi endpoint nào. Hộp thông báo (`GET /me/notifications`) có thêm 6 loại; chúng cũng được gửi qua email và

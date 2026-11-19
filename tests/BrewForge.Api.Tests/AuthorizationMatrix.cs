@@ -57,6 +57,7 @@ public static class AuthorizationMatrix
         new("POST", "/auth/logout", Everyone),
         new("GET", "/auth/me", Everyone),
         new("GET", "/roles", Everyone),
+        new("GET", "/system/info", Nobody, Anonymous: true),
 
         // 3. Master data
         new("GET", "/users", AdminOnly),
@@ -104,6 +105,7 @@ public static class AuthorizationMatrix
         new("GET", "/branch-audits/evidence/{key}", AuditReaders),
         new("GET", "/corrective-actions/{id}/retraining-options", [RoleName.QualityAuditor]),
         new("POST", "/corrective-actions/{id}/assign-retraining", [RoleName.QualityAuditor]),
+        new("POST", "/corrective-actions/{id}/obligations/{employeeId}/exempt", [RoleName.QualityAuditor]),
 
         // Branch audits and corrective actions: see QualityController.
         new("GET", "/branch-audits", AuditReaders),
