@@ -104,6 +104,20 @@ public sealed class AuthTests(BrewForgeApiFactory factory)
     }
 
     [Fact]
+    public async Task Login_while_a_branch_session_is_open_finds_an_account_of_another_branch()
+    {
+        // The web app switches account while the old bearer token is still attached;
+        // the trainee's branch filter must not hide the head-office trainer being signed into.
+        using var client = await factory.ClientForAsync(TestUsers.Trainee);
+
+        var response = await client.PostAsJsonAsync(Login,
+            new { username = TestUsers.Trainer, password = BrewForgeApiFactory.SeedPassword });
+
+        var body = await response.ShouldBeAsync(HttpStatusCode.OK);
+        Assert.Equal(TestUsers.Trainer, body.GetProperty("user").GetProperty("username").GetString());
+    }
+
+    [Fact]
     public async Task Request_with_a_tampered_token_is_401()
     {
         var token = (await factory.LoginAsync(TestUsers.Trainee)).AccessToken;

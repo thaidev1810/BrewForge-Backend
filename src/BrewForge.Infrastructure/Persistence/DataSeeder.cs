@@ -26,6 +26,12 @@ public sealed class SeedOptions
 
     /// <summary>Initial password of every seeded user. Required when <see cref="Enabled"/> is set.</summary>
     public string DefaultPassword { get; set; } = "";
+
+    /// <summary>
+    /// When true, also seeds full courses, 7-module lessons, question bank, quizzes,
+    /// enrollments, certificates, POS sales history, pilots and quality audits.
+    /// </summary>
+    public bool SeedOperationalData { get; set; } = false;
 }
 
 /// <summary>Inserts what is missing and never touches what is already there.</summary>
@@ -50,6 +56,11 @@ public sealed class DataSeeder(BrewForgeDbContext db, IPasswordHasher hasher, IO
         await SeedRecipesAsync(cancellationToken);
         await SeedLaunchStatusesAsync(branches, cancellationToken);
         await SeedRegulationsAsync(cancellationToken);
+
+        if (options.Value.SeedOperationalData)
+        {
+            await SeedCourseAndOperationsData.SeedAllAsync(db, clock, logger, cancellationToken);
+        }
     }
 
     /// <summary>The day the seeded drinks of origin EXISTING have been on sale since.</summary>

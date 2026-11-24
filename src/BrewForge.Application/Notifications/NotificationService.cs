@@ -44,6 +44,9 @@ public sealed record PushSubscriptionDto(long Id, string Endpoint, DateTimeOffse
 /// <summary>What a browser needs before it can subscribe. <c>PublicKey</c> is null while push is not configured.</summary>
 public sealed record PushConfigDto(bool Enabled, string? PublicKey);
 
+public sealed record MyNotificationDto(long Id, string Subject, string Message, DeliveryStatus EmailStatus,
+    DeliveryStatus PushStatus, DateTimeOffset CreatedAt, DateTimeOffset? ProcessedAt);
+
 /// <summary>How many notifications one run of the dispatcher handled.</summary>
 public sealed record DispatchResult(int Processed, int Emails, int Pushes);
 
@@ -59,6 +62,21 @@ public sealed class NotificationService(IBrewForgeDbContext db, IEmailSender ema
     private static readonly JsonSerializerOptions Web = new(JsonSerializerDefaults.Web);
 
     public PushConfigDto PushConfig() => new(push.IsConfigured, push.PublicKey);
+
+    private static readonly SortMap<Notification> NotificationSorting = new SortMap<Notification>("createdAt,desc", n => n.Id)
+        .Add("id", n => n.Id)
+        .Add("createdAt", n => n.CreatedAt);
+
+    public async Task<PagedResult<MyNotificationDto>> MyNotificationsAsync(PageQuery paging,
+        CancellationToken cancellationToken)
+    {
+        var userId = currentUser.RequireUserId();
+        var query = db.Notifications.AsNoTracking().Where(n => n.UserId == userId);
+        return await query.ToPagedAsync(paging, NotificationSorting,
+            n => new MyNotificationDto(n.Id, n.Subject, n.Message, n.EmailStatus, n.PushStatus, n.CreatedAt,
+                n.ProcessedAt),
+            cancellationToken);
+    }
 
     public async Task<IReadOnlyList<PushSubscriptionDto>> MySubscriptionsAsync(CancellationToken cancellationToken)
     {

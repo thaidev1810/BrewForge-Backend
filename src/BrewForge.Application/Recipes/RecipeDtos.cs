@@ -12,6 +12,8 @@ public sealed record RecipeDto(long Id, string RecipeCode, string Name, RecipeCa
 public sealed record CreateRecipeRequest(string? RecipeCode, string? Name, RecipeCategory? Category,
     RecipeOrigin? Origin);
 
+public sealed record UpdateRecipeRequest(string? Name, RecipeCategory? Category);
+
 /// <summary>One row of the version history (SCR-12).</summary>
 public sealed record RecipeVersionSummaryDto(long Id, long RecipeId, int VersionNo, VersionState State,
     bool IsImmutable, long CreatedBy, long? ApprovedBy, DateTimeOffset? ReleasedAt, DateTimeOffset? SupersededAt,

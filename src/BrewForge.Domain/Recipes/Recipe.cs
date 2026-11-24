@@ -46,4 +46,20 @@ public sealed class Recipe : INeverDeleted
             CreatedAt = now,
         };
     }
+
+    public void Update(string? name, RecipeCategory? category)
+    {
+        name = name?.Trim() ?? "";
+        new FieldErrors()
+            .RequiredMax("name", name, 120)
+            .Check(category is not null && Enum.IsDefined(category.Value), "category", "is not a valid recipe category")
+            .ThrowIfAny();
+
+        Name = name;
+        Category = category!.Value;
+    }
+
+    public void Discontinue() => Status = RecipeStatus.Discontinued;
+
+    public void Activate() => Status = RecipeStatus.Active;
 }

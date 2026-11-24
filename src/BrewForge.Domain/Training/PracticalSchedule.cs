@@ -32,10 +32,11 @@ public sealed class PracticalSchedule
     public static PracticalSchedule Create(Enrollment enrollment, long trainerId, DateTimeOffset? at, string? location,
         string? note, DateTimeOffset now)
     {
-        if (enrollment.State != EnrollmentState.Passed)
+        if (enrollment.State != EnrollmentState.Eligible || !enrollment.HasPassedQuiz)
         {
             throw DomainException.RuleViolation(Rule,
-                $"A practical is scheduled after the quiz is passed; this enrolment is {enrollment.State.Code()}.");
+                $"A practical is scheduled after the quiz is passed; this enrolment is {enrollment.State.Code()}"
+                + (enrollment.HasPassedQuiz ? "." : " and has no passed quiz."));
         }
 
         var schedule = new PracticalSchedule { EnrollmentId = enrollment.Id, TrainerId = trainerId, CreatedAt = now };

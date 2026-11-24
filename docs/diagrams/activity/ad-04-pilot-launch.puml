@@ -1,0 +1,35 @@
+@startuml ad-04-pilot-launch
+!include _act.iuml
+title AD-04 (WF-04) Pilot a new drink and decide the rollout
+|#E8EDF3|R&D Manager|
+start
+:Create pilot for released version\n(branches, period, criteria);
+:Start pilot;
+|#FFFFFF|BrewForge|
+:Freeze criteria; plan drink\nat pilot branches (PREPARING);
+:Recount certified staff (from WF-03);
+|R&D Manager|
+:Go live at a pilot branch;
+|BrewForge|
+if ([certified staff ≥ minimum]) then (yes)
+  :Branch LIVE;
+else (no)
+  :Refuse go-live (BR-23);
+  end
+endif
+|#EDE7F6|Branch Manager|
+:Enter daily sales\nor import POS file;
+|BrewForge|
+:Attribute sales to the version\nlive that day; reject bad lines;
+:End pilot after end date\n(scheduler);
+:Evaluate pilot against criteria;
+|R&D Manager|
+:Decide ROLLOUT / REVISE /\nDISCONTINUE;
+|BrewForge|
+if (Decision) then (ROLLOUT)
+  :Plan drink at remaining branches;
+else (REVISE / DISCONTINUE)
+  :Record decision; no rollout;
+endif
+stop
+@enduml

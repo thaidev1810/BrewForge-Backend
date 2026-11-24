@@ -3,6 +3,7 @@ using BrewForge.Application.Common;
 using BrewForge.Application.Courses;
 using BrewForge.Application.MasterData;
 using BrewForge.Application.Training;
+using BrewForge.Application.Users;
 using BrewForge.Domain.Identity;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -141,10 +142,16 @@ public sealed class SkillsController(SkillService skills) : ControllerBase
     public Task<IReadOnlyList<SkillDto>> Mine(CancellationToken cancellationToken) => skills.MySkillsAsync(cancellationToken);
 
     /// <summary>One row per employee: certified skills out of required, in training, overdue. A branch manager sees their own branch.</summary>
-    [HttpGet("dashboards/employees"), AuthorizeRoles(RoleName.BranchManager, RoleName.Trainer, RoleName.TrainingManager, RoleName.Admin)]
+    [HttpGet("dashboards/employees"), AuthorizeRoles(RoleName.BranchManager, RoleName.Trainer, RoleName.TrainingManager, RoleName.Admin, RoleName.QualityAuditor)]
     public Task<IReadOnlyList<EmployeeSkillSummaryDto>> Employees([FromQuery] long? branchId,
         CancellationToken cancellationToken) =>
         skills.EmployeesAsync(branchId, cancellationToken);
+
+    /// <summary>Active users for assignment, session trainer and branch audit pickers.</summary>
+    [HttpGet("user-directory"), AuthorizeRoles(RoleName.Admin, RoleName.Trainer, RoleName.TrainingManager, RoleName.QualityAuditor, RoleName.RdManager, RoleName.BranchManager)]
+    public Task<IReadOnlyList<UserDirectoryItemDto>> Directory([FromQuery] string? role, [FromQuery] long? branchId,
+        [FromServices] UserService users, CancellationToken cancellationToken) =>
+        users.DirectoryAsync(role, branchId, cancellationToken);
 }
 
 /// <summary>The few values an administrator maintains.</summary>

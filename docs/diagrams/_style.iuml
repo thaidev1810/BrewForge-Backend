@@ -1,0 +1,23 @@
+skinparam shadowing false
+skinparam defaultFontName Arial
+skinparam defaultFontSize 13
+skinparam dpi 150
+skinparam roundCorner 8
+skinparam ArrowColor #14233A
+skinparam linetype ortho
+skinparam nodesep 60
+skinparam ranksep 70
+skinparam class {
+  BackgroundColor #FFFFFF
+  BorderColor #14233A
+  HeaderBackgroundColor #E8EDF3
+  FontStyle bold
+}
+skinparam package {
+  BorderColor #8A97A8
+  FontColor #14233A
+  BackgroundColor #FAFBFC
+}
+hide circle
+hide methods
+hide stereotype

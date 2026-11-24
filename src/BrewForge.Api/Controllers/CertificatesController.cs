@@ -33,7 +33,7 @@ public sealed class DashboardsController(DashboardService dashboards) : Controll
 {
     /// <summary>Per branch and course: learners by state, overdue, and certified staff (SCR-22).</summary>
     [HttpGet("training-progress")]
-    [AuthorizeRoles(RoleName.Trainer, RoleName.RdManager, RoleName.BranchManager, RoleName.QualityAuditor)]
+    [AuthorizeRoles(RoleName.Trainer, RoleName.TrainingManager, RoleName.RdManager, RoleName.BranchManager, RoleName.QualityAuditor, RoleName.Admin)]
     public Task<IReadOnlyList<TrainingProgressRowDto>> TrainingProgress([FromQuery] long? branchId,
         [FromQuery] long? courseId, CancellationToken cancellationToken) =>
         dashboards.TrainingProgressAsync(branchId, courseId, cancellationToken);

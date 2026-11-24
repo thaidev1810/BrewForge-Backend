@@ -35,6 +35,15 @@ public sealed class QuizQuestion
 
     public IReadOnlyList<QuizOption> Options() =>
         JsonSerializer.Deserialize<List<QuizOption>>(OptionsJson, OptionsFormat) ?? [];
+
+    internal void Update(long courseModuleId, string questionText, IReadOnlyList<QuizOption> options,
+        string correctOption)
+    {
+        CourseModuleId = courseModuleId;
+        QuestionText = questionText;
+        OptionsJson = JsonSerializer.Serialize(options, OptionsFormat);
+        CorrectOption = correctOption;
+    }
 }
 
 /// <summary>The single theoretical assessment of a course.</summary>
@@ -108,5 +117,41 @@ public sealed class Quiz
         _questions.Add(question);
         QuestionCount = _questions.Count;
         return question;
+    }
+
+    internal QuizQuestion UpdateQuestion(QuizQuestion question, CourseModule? module, string? questionText,
+        IReadOnlyList<QuizOption>? options, string? correctOption)
+    {
+        if (module is null || module.CourseId != CourseId)
+        {
+            throw DomainException.RuleViolation(TaggingRule,
+                "Every quiz question must be tagged with the module of this course that it tests.",
+                details: new ErrorDetail("courseModuleId", module is null ? "is required" : "is not a module of this course"));
+        }
+
+        questionText = questionText?.Trim();
+        correctOption = correctOption?.Trim();
+        var cleaned = (options ?? []).Select(o => new QuizOption(o.Key?.Trim() ?? "", o.Text?.Trim() ?? "")).ToList();
+
+        new FieldErrors()
+            .RequiredMax("questionText", questionText, 500)
+            .Check(cleaned.Count >= 2, "options", "a question needs at least two options")
+            .Check(cleaned.All(o => o.Key.Length is > 0 and <= 8), "options", "every option needs a key of at most 8 characters")
+            .Check(cleaned.All(o => o.Text.Length > 0), "options", "every option needs a text")
+            .Check(cleaned.Select(o => o.Key).Distinct(StringComparer.Ordinal).Count() == cleaned.Count, "options",
+                "option keys must be unique")
+            .RequiredMax("correctOption", correctOption, 8)
+            .Check(string.IsNullOrEmpty(correctOption) || cleaned.Any(o => o.Key == correctOption), "correctOption",
+                "must be the key of one of the options")
+            .ThrowIfAny();
+
+        question.Update(module.Id, questionText!, cleaned, correctOption!);
+        return question;
+    }
+
+    internal void RemoveQuestion(QuizQuestion question)
+    {
+        _questions.Remove(question);
+        QuestionCount = _questions.Count;
     }
 }

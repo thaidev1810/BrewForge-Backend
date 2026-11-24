@@ -9,6 +9,13 @@ public static class AuditActions
     public const string Login = "LOGIN";
     public const string Logout = "LOGOUT";
     public const string Revoke = "REVOKE";
+    public const string ChangePassword = "CHANGE_PASSWORD";
+
+    public const string Discontinue = "DISCONTINUE";
+    public const string Activate = "ACTIVATE";
+    public const string Archive = "ARCHIVE";
+    public const string UpdateQuestion = "UPDATE_QUESTION";
+    public const string DeleteQuestion = "DELETE_QUESTION";
 
     public const string Validate = "VALIDATE";
     public const string Submit = "SUBMIT";

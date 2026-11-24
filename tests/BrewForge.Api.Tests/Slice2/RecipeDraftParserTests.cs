@@ -259,6 +259,21 @@ public sealed class RecipeDraftParserTests
         Assert.Equal(DraftModelFailure.TimedOut, failure.Failure);
     }
 
+    [Fact]
+    public async Task BuiltIn_fallback_synthesizes_conforming_drafts_when_configured()
+    {
+        using var http = new HttpClient();
+        var adapter = new OpenAiRecipeDraftModel(http, Options.Create(new LlmOptions { UseBuiltInFallback = true }));
+        var recipe = Recipe.Create("R20", "Trà Oolong Sữa Kem", RecipeCategory.Tea, RecipeOrigin.New, 1, DateTimeOffset.UtcNow);
+        var prompt = DraftPromptBuilder.ForNewDraft(recipe, "Oolong milk tea with ice", Ingredients, Equipment);
+
+        var raw = await adapter.CompleteAsync(prompt, CancellationToken.None);
+        var parsed = RecipeDraftParser.Parse(raw, Ingredients, Equipment);
+
+        Assert.True(parsed.Conforms, string.Join("; ", parsed.Problems));
+        Assert.NotEmpty(parsed.Draft!.Steps);
+    }
+
     private static T WithId<T>(T entity, long id) where T : class
     {
         typeof(T).GetProperty("Id")!.SetValue(entity, id);

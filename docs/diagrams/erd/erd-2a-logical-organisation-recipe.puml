@@ -1,0 +1,165 @@
+@startuml erd-2a-logical-organisation-recipe
+!include ../_style.iuml
+skinparam class {
+  BackgroundColor<<ref>> #F2F2F2
+  BorderColor<<ref>> #9AA5B1
+  FontColor<<ref>> #6B7785
+}
+title ERD-2A Logical ERD — Organisation, master data and Recipe/SOP
+left to right direction
+entity "Role" as Role {
+  * id <<PK>>
+  --
+  * role_name <<UQ>>
+  * permissions
+}
+entity "AppUser" as AppUser {
+  * id <<PK>>
+  --
+  * username <<UQ>>
+  * email <<UQ>>
+  * password_hash
+  * full_name
+  * role_id <<FK>>
+    branch_id <<FK>>
+  * status
+  * created_at
+}
+entity "Branch" as Branch {
+  * id <<PK>>
+  --
+  * branch_code <<UQ>>
+  * name
+    address
+  * status
+}
+entity "Category" as Category {
+  * id <<PK>>
+  --
+  * kind
+  * code
+  * name
+  * status
+  * created_at
+}
+entity "Ingredient" as Ingredient {
+  * id <<PK>>
+  --
+  * ingredient_code <<UQ>>
+  * name
+  * unit
+  * shelf_life_hours
+    storage_rule
+  * status
+}
+entity "StandardEquipment" as StandardEquipment {
+  * id <<PK>>
+  --
+  * equipment_code <<UQ>>
+  * equipment_class <<UQ>>
+  * min_threshold
+  * max_threshold
+  * dosing_unit
+  * status
+}
+entity "Product" as Product {
+  * id <<PK>>
+  --
+  * product_code <<UQ>>
+  * name
+    category_id <<FK>>
+    recipe_id <<FK>>
+    description
+    image_url
+  * status
+  * created_by <<FK>>
+  * created_at
+}
+entity "Recipe" as Recipe {
+  * id <<PK>>
+  --
+  * recipe_code <<UQ>>
+  * name
+  * category
+  * origin
+  * created_by <<FK>>
+  * status
+  * created_at
+}
+entity "RecipeVersion" as RecipeVersion {
+  * id <<PK>>
+  --
+  * recipe_id <<FK>>
+  * version_no
+  * state
+  * is_immutable
+    content_hash
+  * created_by <<FK>>
+    approved_by <<FK>>
+    released_at
+    superseded_at
+}
+entity "RecipeStep" as RecipeStep {
+  * id <<PK>>
+  --
+  * recipe_version_id <<FK>>
+  * step_order
+  * action_text
+    equipment_class <<FK>>
+    technique_gate
+    duration_seconds
+}
+entity "StepDependency" as StepDependency {
+  * id <<PK>>
+  --
+  * step_id <<FK>>
+  * depends_on_step_id <<FK>>
+  * dependency_type
+}
+entity "StepIngredient" as StepIngredient {
+  * id <<PK>>
+  --
+  * step_id <<FK>>
+  * ingredient_id <<FK>>
+  * quantity
+  * unit
+}
+entity "ValidationResult" as ValidationResult {
+  * id <<PK>>
+  --
+  * recipe_version_id <<FK>>
+  * check_type
+  * passed
+    step_id <<FK>>
+    violation_detail
+  * run_at
+}
+entity "AiDraftLog" as AiDraftLog {
+  * id <<PK>>
+  --
+  * recipe_id <<FK>>
+  * prompt_text
+  * model_name
+    raw_response
+  * schema_valid
+  * created_at
+}
+AppUser }o--|| Role
+AppUser }o--o| Branch
+Product }o--o| Category
+Product }o--o| Recipe
+RecipeVersion |o--|| Recipe
+RecipeStep }o--|| RecipeVersion
+RecipeStep }o--o| StandardEquipment
+StepDependency }o--|| RecipeStep
+StepDependency }o--|| RecipeStep
+StepIngredient }o--|| RecipeStep
+StepIngredient }o--|| Ingredient
+ValidationResult }o--|| RecipeVersion
+ValidationResult }o--o| RecipeStep
+AiDraftLog }o--|| Recipe
+legend bottom left
+  * = mandatory (NOT NULL)   PK primary key   FK foreign key   UQ unique
+  Grey entities belong to another subject area and are shown only for their key.
+endlegend
+@enduml

@@ -51,6 +51,7 @@ public static class AuthorizationMatrix
         new("POST", "/auth/refresh", Nobody, Anonymous: true),
         new("POST", "/auth/logout", Everyone),
         new("GET", "/auth/me", Everyone),
+        new("POST", "/auth/change-password", Everyone),
 
         // 3. Master data
         new("GET", "/users", AdminOnly),
@@ -89,11 +90,13 @@ public static class AuthorizationMatrix
         new("POST", "/practical-schedules/{id}/complete", TrainerOnly),
         new("GET", "/me/skills", Learners),
         new("GET", "/dashboards/employees",
-            [RoleName.BranchManager, RoleName.Trainer, RoleName.TrainingManager, RoleName.Admin]),
+            [RoleName.BranchManager, RoleName.Trainer, RoleName.TrainingManager, RoleName.Admin, RoleName.QualityAuditor]),
+        new("GET", "/user-directory",
+            [RoleName.Admin, RoleName.Trainer, RoleName.TrainingManager, RoleName.QualityAuditor, RoleName.RdManager, RoleName.BranchManager]),
         new("GET", "/settings", AdminOnly),
         new("PUT", "/settings/{key}", AdminOnly),
         new("POST", "/branch-audits/evidence", [RoleName.QualityAuditor]),
-        new("GET", "/branch-audits/evidence/{key}", AuditReaders),
+        new("GET", "/branch-audits/evidence/{**key}", AuditReaders),
         new("POST", "/corrective-actions/{id}/assign-retraining", [RoleName.QualityAuditor]),
 
         // Branch audits and corrective actions: see QualityController.
@@ -129,6 +132,9 @@ public static class AuthorizationMatrix
         new("GET", "/recipes", HeadOffice),
         new("POST", "/recipes", Specialist),
         new("GET", "/recipes/{id}", HeadOffice),
+        new("PUT", "/recipes/{id}", Specialist),
+        new("POST", "/recipes/{id}/discontinue", [RoleName.RdManager, RoleName.RdSpecialist]),
+        new("POST", "/recipes/{id}/activate", [RoleName.RdManager, RoleName.RdSpecialist]),
         new("GET", "/recipes/{id}/versions", HeadOffice),
         new("POST", "/recipes/{id}/versions", Specialist),
         new("GET", "/recipe-versions/{id}", HeadOffice),
@@ -143,7 +149,7 @@ public static class AuthorizationMatrix
         new("POST", "/recipes/import-existing", Specialist),
 
         // 5. Course authoring
-        new("GET", "/courses", [RoleName.Trainer, RoleName.TrainingManager, RoleName.RdManager]),
+        new("GET", "/courses", [RoleName.Trainer, RoleName.TrainingManager, RoleName.RdManager, RoleName.QualityAuditor, RoleName.BranchManager]),
         new("POST", "/courses", TrainerOnly),
         new("GET", "/courses/{id}", [RoleName.Trainer, RoleName.TrainingManager]),
         new("GET", "/courses/{id}/modules", [RoleName.Trainer, RoleName.TrainingManager]),
@@ -155,13 +161,17 @@ public static class AuthorizationMatrix
         new("DELETE", "/lessons/{id}", TrainerOnly),
         new("GET", "/courses/{id}/quiz", TrainerOnly),
         new("PUT", "/courses/{id}/quiz", TrainerOnly),
-        new("GET", "/courses/{id}/quiz/questions", TrainerOnly),
+        new("GET", "/courses/{id}/quiz/questions", [RoleName.Trainer, RoleName.TrainingManager]),
         new("POST", "/courses/{id}/quiz/questions", TrainerOnly),
+        new("PUT", "/quiz-questions/{id}", TrainerOnly),
+        new("DELETE", "/quiz-questions/{id}", TrainerOnly),
         new("PUT", "/courses/{id}/practical-checklist", TrainerOnly),
         new("POST", "/courses/{id}/submit", TrainerOnly),
         new("POST", "/courses/{id}/approve", [RoleName.TrainingManager]),
         new("POST", "/courses/{id}/return", [RoleName.TrainingManager]),
         new("POST", "/courses/{id}/rebuild", TrainerOnly),
+        new("POST", "/courses/{id}/archive", [RoleName.TrainingManager, RoleName.Trainer]),
+        new("POST", "/courses/{id}/ai-populate", TrainerOnly),
 
         // 6. Training regulation
         new("GET", "/training-regulations", [RoleName.TrainingManager, RoleName.Admin]),
@@ -202,6 +212,7 @@ public static class AuthorizationMatrix
         new("GET", "/certificates/{id}", [RoleName.Trainee, RoleName.Trainer, RoleName.QualityAuditor]),
 
         // Web Push for the caller. Not in the contract.
+        new("GET", "/me/notifications", Everyone),
         new("GET", "/push/config", Everyone),
         new("GET", "/me/push-subscriptions", Everyone),
         new("POST", "/me/push-subscriptions", Everyone),
@@ -237,12 +248,22 @@ public static class AuthorizationMatrix
 
         // 12. Dashboards and audit
         new("GET", "/dashboards/training-progress",
-            [RoleName.Trainer, RoleName.RdManager, RoleName.BranchManager, RoleName.QualityAuditor]),
+            [RoleName.Trainer, RoleName.TrainingManager, RoleName.RdManager, RoleName.BranchManager, RoleName.QualityAuditor, RoleName.Admin]),
         new("GET", "/dashboards/branch-performance",
             [RoleName.RdManager, RoleName.BranchManager, RoleName.QualityAuditor]),
         new("GET", "/dashboards/course-effectiveness", [RoleName.TrainingManager, RoleName.RdManager]),
         new("GET", "/audit-log", [RoleName.QualityAuditor, RoleName.RdManager, RoleName.Admin]),
         new("GET", "/audit-log/trace/{entityType}/{entityId}", [RoleName.QualityAuditor, RoleName.RdManager]),
         new("GET", "/reports/compliance", [RoleName.QualityAuditor, RoleName.RdManager]),
+
+        // 13. AI Intelligence & Financial Optimization
+        new("GET", "/intelligence/models",
+            [RoleName.Admin, RoleName.RdSpecialist, RoleName.RdManager, RoleName.Trainer, RoleName.QualityAuditor, RoleName.TrainingManager, RoleName.BranchManager]),
+        new("POST", "/intelligence/sensory/analyze",
+            [RoleName.Admin, RoleName.RdSpecialist, RoleName.RdManager, RoleName.Trainer, RoleName.QualityAuditor]),
+        new("GET", "/intelligence/finance/overview", [RoleName.Admin, RoleName.RdManager, RoleName.BranchManager]),
+        new("GET", "/intelligence/finance/unit-economics",
+            [RoleName.Admin, RoleName.RdManager, RoleName.RdSpecialist, RoleName.BranchManager]),
+        new("POST", "/intelligence/finance/optimize", [RoleName.Admin, RoleName.RdManager, RoleName.BranchManager]),
     ];
 }

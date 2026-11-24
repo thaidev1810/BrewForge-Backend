@@ -3,6 +3,7 @@ using BrewForge.Application.Auth;
 using BrewForge.Application.Courses;
 using BrewForge.Application.Dashboards;
 using BrewForge.Application.Impact;
+using BrewForge.Application.Intelligence;
 using BrewForge.Application.Launch;
 using BrewForge.Application.MasterData;
 using BrewForge.Application.Notifications;
@@ -63,6 +64,7 @@ public static class DependencyInjection
         services.AddScoped<PosImportService>();
         services.AddScoped<SalesAnalyticsService>();
         services.AddScoped<DashboardService>();
+        services.AddScoped<IntelligenceService>();
         return services;
     }
 }

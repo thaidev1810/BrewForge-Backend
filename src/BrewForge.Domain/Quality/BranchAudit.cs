@@ -107,7 +107,8 @@ public sealed class BranchAudit : INeverDeleted
         return audit;
     }
 
-    public IReadOnlyList<BranchAuditItem> Deviations => [.. _items.Where(i => !i.Passed)];
+    // A method, not a property: EF Core would map a collection property of entities as a second relationship.
+    public IReadOnlyList<BranchAuditItem> Deviations() => [.. _items.Where(i => !i.Passed)];
 }
 
 public sealed record AuditItemInput(string? Criterion, string? Expected, string? Actual, bool Passed, bool Critical,

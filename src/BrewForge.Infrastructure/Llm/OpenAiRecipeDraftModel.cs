@@ -22,25 +22,36 @@ public sealed class LlmOptions
 
     /// <summary>MSG-E05: the call is abandoned after this long.</summary>
     public int TimeoutSeconds { get; set; } = 30;
+
+    /// <summary>When true and external API credentials are absent, uses the built-in SensoryTwin synthesis engine.</summary>
+    public bool UseBuiltInFallback { get; set; } = false;
 }
 
 /// <summary>
 /// The adapter behind <see cref="IRecipeDraftModel"/>: one call to the
 /// Structured Outputs endpoint, with <c>recipe-draft.schema.json</c> as the
-/// <c>json_schema</c> and <c>strict: true</c>. It returns the text of the
-/// answer and nothing more; whether that text conforms is decided by the
-/// application layer, which does not take the provider's word for it.
+/// <c>json_schema</c> and <c>strict: true</c>. When <see cref="LlmOptions.UseBuiltInFallback"/>
+/// is enabled and no external API key is configured, delegates to
+/// <see cref="BuiltInRecipeDraftEngine"/>.
 /// </summary>
 public sealed class OpenAiRecipeDraftModel(HttpClient http, IOptions<LlmOptions> options) : IRecipeDraftModel
 {
     private readonly LlmOptions _options = options.Value;
 
-    public string ModelName => string.IsNullOrWhiteSpace(_options.Model) ? "(not configured)" : _options.Model;
+    public string ModelName =>
+        !string.IsNullOrWhiteSpace(_options.Model) ? _options.Model
+        : _options.UseBuiltInFallback ? "brewforge-sensory-twin-v2"
+        : "(not configured)";
 
     public async Task<string> CompleteAsync(DraftModelRequest request, CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(_options.ApiKey) || string.IsNullOrWhiteSpace(_options.Model))
         {
+            if (_options.UseBuiltInFallback)
+            {
+                return BuiltInRecipeDraftEngine.Complete(request);
+            }
+
             throw new DraftModelException(DraftModelFailure.NotConfigured,
                 $"{LlmOptions.Section}:ApiKey and {LlmOptions.Section}:Model must be configured.");
         }
