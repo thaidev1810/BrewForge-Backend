@@ -567,7 +567,7 @@ public sealed class SupportApiTests(BrewForgeApiFactory factory)
     public async Task Evidence_photo_is_uploaded_and_read_back_and_other_files_are_refused()
     {
         using var auditor = await factory.ClientForAsync(TestUsers.Auditor);
-        var png = new byte[] { 0x89, 0x50, 0x4E, 0x47, 1, 2, 3, 4 };
+        var png = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "Fixtures", "synthetic-audit.png"));
 
         using var good = new MultipartFormDataContent { { new ByteArrayContent(png), "file", "sugar.png" } };
         var stored = await (await auditor.PostAsync("/api/v1/branch-audits/evidence", good)).ShouldBeAsync(HttpStatusCode.Created);

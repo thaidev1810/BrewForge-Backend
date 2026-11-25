@@ -158,10 +158,19 @@ public sealed class AssessmentService(IBrewForgeDbContext db, CourseService cour
         var (extension, contentType) = PracticalVideo.Format(fileName);
         PracticalVideo.EnsureSize(announcedLength);
 
-        var stored = await videos.SaveAsync(content, extension, PracticalVideo.MaxBytes, cancellationToken);
+        var header = new byte[PracticalVideo.SignatureBytes];
+        var headerLength = await content.ReadAtLeastAsync(header, header.Length, throwOnEndOfStream: false, cancellationToken);
+        PracticalVideo.EnsureContent(fileName, header.AsSpan(0, headerLength));
+        using var inspected = new BrewForge.Application.Common.PrefixReadStream(header.AsMemory(0, headerLength), content);
+        var stored = await videos.SaveAsync(inspected, extension, PracticalVideo.MaxBytes, cancellationToken);
         if (stored is null) PracticalVideo.EnsureSize(PracticalVideo.MaxBytes + 1);
         try
         {
+            using (var recording = videos.OpenRead(stored!.Key))
+            {
+                if (recording is null) throw DomainException.Validation("The stored recording could not be verified.");
+                BrewForge.Application.Common.VideoContainerValidator.Validate(recording, extension);
+            }
             var video = enrollment.AddPracticalVideo(course, uploaderId, runsThePractical,
                 Path.GetFileName(fileName!.Trim()), contentType, stored!.SizeBytes, stored.Sha256, stored.Key,
                 clock.GetUtcNow());

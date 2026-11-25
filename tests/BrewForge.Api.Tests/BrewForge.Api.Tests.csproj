@@ -26,6 +26,7 @@
   <ItemGroup>
     <!-- The demonstration files of the repository are also the fixtures of the tests. -->
     <Content Include="..\..\samples\*.csv" Link="Samples\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Fixtures\*" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

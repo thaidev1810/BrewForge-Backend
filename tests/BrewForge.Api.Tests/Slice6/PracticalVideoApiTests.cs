@@ -186,7 +186,7 @@ public sealed class PracticalVideoApiTests(BrewForgeApiFactory factory)
         var learner = await factory.NewEligibleLearnerAsync();
         var stored = StoredFiles();
 
-        var refusal = await (await factory.UploadPracticalVideoAsync(learner, fileName: fileName, content: SampleVideo[..length]))
+        var refusal = await (await factory.UploadPracticalVideoAsync(learner, fileName: fileName, content: SampleVideo[..Math.Min(length, SampleVideo.Length)]))
             .ShouldBeErrorAsync(HttpStatusCode.BadRequest);
 
         Assert.Contains("file", refusal.DetailFields());

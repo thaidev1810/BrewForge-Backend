@@ -189,7 +189,7 @@ public sealed class BranchAuditApiTests(BrewForgeApiFactory factory)
         using var auditor = await factory.ClientForAsync(TestUsers.Auditor);
 
         // Upload a photo and attach it to an audit of B02.
-        var png = new byte[] { 0x89, 0x50, 0x4E, 0x47, 1, 2, 3, 4 };
+        var png = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "Fixtures", "synthetic-audit.png"));
         using var form = new MultipartFormDataContent { { new ByteArrayContent(png), "file", "sugar.png" } };
         var stored = await (await auditor.PostAsync($"{Audits}/evidence", form)).ShouldBeAsync(HttpStatusCode.Created);
         var url = stored.GetProperty("url").GetString()!;

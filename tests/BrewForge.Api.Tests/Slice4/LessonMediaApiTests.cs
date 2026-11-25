@@ -20,9 +20,13 @@ public sealed class LessonMediaApiTests(BrewForgeApiFactory factory)
 {
     private const string Media = "/api/v1/lesson-media";
 
-    /// <summary>A PNG as far as its first bytes go, which is as far as anything looks.</summary>
-    private static byte[] Png(int size = 4000) =>
-        [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, .. Enumerable.Range(0, size - 8).Select(i => (byte)(i % 199))];
+    /// <summary>Real decodable PNG; oversize cases pad that valid input beyond the upload limit.</summary>
+    private static byte[] Png(int size = 4000)
+    {
+        var bytes = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "Fixtures", "synthetic-audit.png"));
+        if (size > LessonMedia.MaxBytes) Array.Resize(ref bytes, size);
+        return bytes;
+    }
 
     private async Task<HttpResponseMessage> UploadAsync(long lessonId, byte[] content, string fileName = "pour.png",
         string username = TestUsers.Trainer)

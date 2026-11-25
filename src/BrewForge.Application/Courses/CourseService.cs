@@ -15,7 +15,7 @@ public sealed record TrainerOptionDto(long Id, string FullName, long? BranchId, 
 
 /// <summary>UC-11 to UC-13 and UC-28: course authoring and approval (SCR-13 to SCR-16, SCR-30).</summary>
 public sealed class CourseService(IBrewForgeDbContext db, CourseRenderer renderer, ILessonMediaStorage media,
-    ICurrentUser currentUser, TimeProvider clock)
+    ICurrentUser currentUser, TimeProvider clock, IImageContentValidator images)
 {
     private static readonly SortMap<Course> Sorting = new SortMap<Course>("title", c => c.Id)
         .Add("id", c => c.Id)
@@ -268,6 +268,8 @@ public sealed class CourseService(IBrewForgeDbContext db, CourseRenderer rendere
         var (extension, contentType) = LessonMedia.Format(fileName,
             buffer.GetBuffer().AsSpan(0, (int)Math.Min(buffer.Length, LessonMedia.SignatureBytes)));
 
+        buffer.Position = 0;
+        images.Validate(buffer, cancellationToken);
         buffer.Position = 0;
         var stored = await media.SaveAsync(buffer, extension, LessonMedia.MaxBytes, cancellationToken)
                      ?? throw DomainException.Validation("The picture is too large.", new ErrorDetail("file", "is too large"));

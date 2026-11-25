@@ -22,6 +22,8 @@ var builder = WebApplication.CreateBuilder(args);
 if (!builder.Environment.IsEnvironment("Testing"))
 {
     builder.Configuration.AddJsonFile("appsettings.Local.json", optional: true, reloadOnChange: false);
+    if (builder.Environment.IsDevelopment())
+        builder.Configuration.AddUserSecrets<Program>(optional: true, reloadOnChange: false);
     builder.Configuration.AddEnvironmentVariables();
 }
 

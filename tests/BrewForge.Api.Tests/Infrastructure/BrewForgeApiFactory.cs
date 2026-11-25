@@ -34,11 +34,54 @@ public sealed class BrewForgeApiFactory : WebApplicationFactory<Program>, IAsync
     private const string DefaultServer = "Host=localhost;Port=5432;Username=brewforge;Password=brewforge";
 
     private readonly string _server = Environment.GetEnvironmentVariable("BREWFORGE_TEST_DB") ?? DefaultServer;
-    private readonly string _database = $"brewforge_test_{Guid.NewGuid():N}";
+    private string _database = $"brewforge_test_{Guid.NewGuid():N}";
     private readonly ConcurrentDictionary<string, string> _accessTokens = new();
+    private bool _retainBrowserResources;
+    private int? _browserPort;
+    private int _browserFrontendPort = 5176;
+    private bool _attachedBrowserDatabase;
+    public string TestDatabaseName => _database;
+
+    public void RetainStandaloneEvidence()
+    {
+        var target = new NpgsqlConnectionStringBuilder(_server);
+        if (target.Host is not ("localhost" or "127.0.0.1" or "::1")) throw new InvalidOperationException("Evidence retention requires a loopback test server.");
+        _retainBrowserResources = true;
+    }
+
+    // Opt-in real HTTP host for browser tests. Ordinary integration tests retain
+    // their existing ephemeral lifecycle; browser resources survive for review.
+    public void EnableBrowserHost(int port, int frontendPort = 5176)
+    {
+        if (!((port == 5114 && frontendPort == 5176) || (port == 5115 && frontendPort == 5177))) throw new ArgumentOutOfRangeException(nameof(port));
+        var target = new NpgsqlConnectionStringBuilder(_server);
+        if (target.Host is not ("localhost" or "127.0.0.1" or "::1"))
+            throw new InvalidOperationException("Browser test database must use a loopback server.");
+        _retainBrowserResources = true;
+        _browserPort = port;
+        _browserFrontendPort = frontendPort;
+        UseKestrel(port);
+    }
 
     /// <summary>Where the recordings uploaded in this run are kept. Removed with the database.</summary>
-    public string VideoRoot { get; } = Path.Combine(Path.GetTempPath(), $"brewforge-test-videos-{Guid.NewGuid():N}");
+    public string VideoRoot { get; private set; } = Path.Combine(Path.GetTempPath(), $"brewforge-test-videos-{Guid.NewGuid():N}");
+
+    /// <summary>Reopen only an explicitly retained loopback browser-test database, without migration/seed.</summary>
+    public void AttachRetainedBrowserDatabase(string database, string storage)
+    {
+        if (!_retainBrowserResources || !_browserPort.HasValue || !System.Text.RegularExpressions.Regex.IsMatch(database, "^brewforge_test_[a-f0-9]{32}$"))
+            throw new InvalidOperationException("Only a retained isolated browser-test database can be reopened.");
+        var root = Path.GetFullPath(storage);
+        var parentPath = Path.GetDirectoryName(root);
+        if (parentPath is null) throw new InvalidOperationException("The retained storage must not be a filesystem root.");
+        var parent = Path.TrimEndingDirectorySeparator(parentPath);
+        var temp = Path.TrimEndingDirectorySeparator(Path.GetFullPath(Path.GetTempPath()));
+        if (!parent.Equals(temp, StringComparison.OrdinalIgnoreCase) || !System.Text.RegularExpressions.Regex.IsMatch(Path.GetFileName(root), "^brewforge-test-videos-[a-f0-9]{32}$") || !Directory.Exists(root))
+            throw new InvalidOperationException("The retained storage must be the exact existing test directory under the system temporary directory.");
+        _database = database;
+        VideoRoot = root;
+        _attachedBrowserDatabase = true;
+    }
 
     public static JsonSerializerOptions Json { get; } = new(JsonSerializerDefaults.Web);
 
@@ -48,10 +91,11 @@ public sealed class BrewForgeApiFactory : WebApplicationFactory<Program>, IAsync
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         builder.UseEnvironment("Testing");
+        if (_browserPort.HasValue) builder.UseSetting("Cors:AllowedOrigins:0", "http://localhost:" + _browserFrontendPort);
         builder.UseSetting("ConnectionStrings:BrewForge", ConnectionString);
         builder.UseSetting("Jwt:SigningKey", "integration-test-signing-key-0123456789-abcdefghij");
-        builder.UseSetting("Database:InitializeOnStartup", "true");
-        builder.UseSetting("Seed:Enabled", "true");
+        builder.UseSetting("Database:InitializeOnStartup", _attachedBrowserDatabase ? "false" : "true");
+        builder.UseSetting("Seed:Enabled", _attachedBrowserDatabase ? "false" : "true");
         builder.UseSetting("Seed:DefaultPassword", SeedPassword);
         // Cheap parameters keep the suite fast; the algorithm is still Argon2id.
         builder.UseSetting("Argon2:MemoryKib", "8192");
@@ -89,7 +133,7 @@ public sealed class BrewForgeApiFactory : WebApplicationFactory<Program>, IAsync
     {
         try
         {
-            await ExecuteOnServerAsync($"CREATE DATABASE \"{_database}\"");
+            if (!_attachedBrowserDatabase) await ExecuteOnServerAsync($"CREATE DATABASE \"{_database}\"");
         }
         catch (Exception exception) when (exception is NpgsqlException or System.Net.Sockets.SocketException)
         {
@@ -98,12 +142,21 @@ public sealed class BrewForgeApiFactory : WebApplicationFactory<Program>, IAsync
                 "'scripts/start-db.ps1', or point BREWFORGE_TEST_DB at a server. " + exception.Message, exception);
         }
 
-        _ = Server; // starts the host, which applies the schema and the seed
+        using var startup = CreateClient(); // starts TestServer or the opt-in isolated Kestrel host
+        if (_attachedBrowserDatabase)
+        {
+            using var response = await startup.GetAsync("/api/v1/system/info");
+            using var info = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+            if (!response.IsSuccessStatusCode || !info.RootElement.GetProperty("ready").GetBoolean()
+                || info.RootElement.GetProperty("environment").GetString() != "Testing")
+                throw new InvalidOperationException("Retained test database is not ready; no migration or seed was attempted.");
+        }
     }
 
     async Task IAsyncLifetime.DisposeAsync()
     {
         await base.DisposeAsync();
+        if (_retainBrowserResources) return;
         NpgsqlConnection.ClearAllPools();
         await ExecuteOnServerAsync($"DROP DATABASE IF EXISTS \"{_database}\" WITH (FORCE)");
         if (Directory.Exists(VideoRoot)) Directory.Delete(VideoRoot, recursive: true);
