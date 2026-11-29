@@ -38,8 +38,34 @@ public sealed class CourseRenderer(IBrewForgeDbContext db)
         return new CourseDetailDto(course.Id, course.RecipeVersionId, course.CourseType, course.Title,
             course.TotalDurationMin, course.CreatedBy, course.ApprovedBy, course.State, course.PublishedAt,
             source?.Recipe.Id, source?.Recipe.RecipeCode, source?.Recipe.Name, source?.Version.VersionNo,
-            RenderModules(course, source), ToDto(course.Quiz), RenderChecklist(course, source));
+            await WithMediaAsync(RenderModules(course, source), cancellationToken), ToDto(course.Quiz),
+            RenderChecklist(course, source));
     }
+
+    /// <summary>The same modules with the images and documents of every lesson filled in.</summary>
+    public async Task<IReadOnlyList<CourseModuleDto>> WithMediaAsync(IReadOnlyList<CourseModuleDto> modules,
+        CancellationToken cancellationToken)
+    {
+        var lessonIds = modules.SelectMany(m => m.Lessons).Select(l => l.Id).ToList();
+        if (lessonIds.Count == 0) return modules;
+        var media = (await db.LessonMedia.AsNoTracking().Where(m => lessonIds.Contains(m.LessonId))
+                .OrderBy(m => m.SortOrder).ThenBy(m => m.Id).ToListAsync(cancellationToken))
+            .ToLookup(m => m.LessonId);
+        return
+        [
+            .. modules.Select(module => module with
+            {
+                Lessons = [.. module.Lessons.Select(lesson => lesson with { Media = [.. media[lesson.Id].Select(ToDto)] })],
+            }),
+        ];
+    }
+
+    public async Task<CourseModuleDto> WithMediaAsync(CourseModuleDto module, CancellationToken cancellationToken) =>
+        (await WithMediaAsync([module], cancellationToken))[0];
+
+    public static LessonMediaDto ToDto(LessonMedia m) =>
+        new(m.Id, m.LessonId, m.Url, m.FileName, m.ContentType, m.IsImage ? "IMAGE" : "DOCUMENT", m.SizeBytes,
+            m.Caption, m.SourcePage, m.SortOrder);
 
     public static IReadOnlyList<CourseModuleDto> RenderModules(Course course, Source? source) =>
         [.. course.OrderedModules().Select(module => RenderModule(module, source))];

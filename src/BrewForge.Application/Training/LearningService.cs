@@ -36,7 +36,7 @@ public sealed class LearningService(IBrewForgeDbContext db, CourseService course
 
         return
         [
-            .. CourseRenderer.RenderModules(course, source).Select(module =>
+            .. (await renderer.WithMediaAsync(CourseRenderer.RenderModules(course, source), cancellationToken)).Select(module =>
             {
                 var done = progress.GetValueOrDefault(module.Id);
                 return new EnrollmentModuleDto(module, done?.IsComplete ?? false, done?.CompletedAt);

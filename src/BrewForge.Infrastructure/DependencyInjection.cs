@@ -5,6 +5,7 @@ using BrewForge.Application.Sales;
 using BrewForge.Infrastructure.Files;
 using BrewForge.Infrastructure.Forecasting;
 using BrewForge.Infrastructure.Llm;
+using BrewForge.Infrastructure.Media;
 using BrewForge.Infrastructure.Notifications;
 using BrewForge.Infrastructure.Persistence;
 using BrewForge.Infrastructure.Security;
@@ -66,6 +67,9 @@ public static class DependencyInjection
                     provider.GetRequiredService<IOptions<ModelApiOptions>>().Value.TimeoutSeconds, 1, 30)))
             .ConfigurePrimaryHttpMessageHandler(provider => RemoteForecastModel.CreateHandler(
                 provider.GetRequiredService<IOptions<ModelApiOptions>>().Value));
+
+        services.Configure<PheLaMediaOptions>(configuration.GetSection(PheLaMediaOptions.Section));
+        services.AddScoped<PheLaMediaImporter>();
 
         services.Configure<TrendFeedOptions>(configuration.GetSection(TrendFeedOptions.Section));
         services.AddSingleton<TrendFeedCache>();

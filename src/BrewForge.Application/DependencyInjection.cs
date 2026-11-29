@@ -44,6 +44,7 @@ public static class DependencyInjection
 
         services.AddScoped<CourseRenderer>();
         services.AddScoped<CourseService>();
+        services.AddScoped<LessonMediaService>();
 
         services.AddScoped<EnrollmentEvaluator>();
         services.AddScoped<TrainingRegulationService>();

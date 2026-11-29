@@ -62,8 +62,8 @@ public sealed class CourseService(IBrewForgeDbContext db, CourseRenderer rendere
     public async Task<IReadOnlyList<CourseModuleDto>> GetModulesAsync(long id, CancellationToken cancellationToken)
     {
         var course = await FindAsync(id, cancellationToken);
-        return CourseRenderer.RenderModules(course,
-            await renderer.LoadSourceAsync(course.RecipeVersionId, cancellationToken));
+        return await renderer.WithMediaAsync(CourseRenderer.RenderModules(course,
+            await renderer.LoadSourceAsync(course.RecipeVersionId, cancellationToken)), cancellationToken);
     }
 
     /// <summary>UC-11. Creates the course in DRAFT and generates its seven modules (BR-29).</summary>
@@ -646,7 +646,9 @@ public sealed class CourseService(IBrewForgeDbContext db, CourseRenderer rendere
 
     private async Task<CourseModuleDto> RenderModuleAsync(Course course, CourseModule module,
         CancellationToken cancellationToken) =>
-        CourseRenderer.RenderModule(module, await renderer.LoadSourceAsync(course.RecipeVersionId, cancellationToken));
+        await renderer.WithMediaAsync(
+            CourseRenderer.RenderModule(module, await renderer.LoadSourceAsync(course.RecipeVersionId, cancellationToken)),
+            cancellationToken);
 
     private static QuizQuestionDto ToDto(Course course, QuizQuestion question) =>
         new(question.Id, question.CourseModuleId,

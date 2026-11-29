@@ -81,6 +81,19 @@ if (app.Configuration.GetValue("Database:InitializeOnStartup", false))
     await scope.ServiceProvider.GetRequiredService<DatabaseInitializer>().InitializeAsync();
 }
 
+// The Phê La recipe book's pictures go onto the Phê La lessons once, whenever they ship with the build.
+await using (var media = app.Services.CreateAsyncScope())
+{
+    try
+    {
+        await media.ServiceProvider.GetRequiredService<BrewForge.Infrastructure.Media.PheLaMediaImporter>().ImportAsync();
+    }
+    catch (Exception exception) when (exception is not OperationCanceledException)
+    {
+        app.Logger.LogWarning(exception, "The Phê La pictures could not be imported; the API runs without them.");
+    }
+}
+
 app.UseForwardedHeaders();
 app.UseMiddleware<ErrorEnvelopeMiddleware>();
 app.UseStatusCodePages(statusCode => ErrorEnvelope.WriteAsync(statusCode.HttpContext,

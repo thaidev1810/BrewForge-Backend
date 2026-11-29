@@ -18,6 +18,8 @@ public sealed class SystemSetting : INeverDeleted
             [CompanyName] = v => v.Length is >= 1 and <= 120 ? null : "must be 1 to 120 characters",
             [AuditPassMark] = v => int.TryParse(v, out var n) && n is >= 1 and <= 100 ? null : "must be a whole number from 1 to 100",
             [ExamLockdownRequired] = v => v is "true" or "false" ? null : "must be true or false",
+            // Written once by the import of the Phê La pictures; any text.
+            ["media.phela_import"] = v => v.Length <= 200 ? null : "must be at most 200 characters",
         };
 
     private SystemSetting() { }

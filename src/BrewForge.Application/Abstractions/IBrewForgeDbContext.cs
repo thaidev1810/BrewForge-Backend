@@ -32,6 +32,7 @@ public interface IBrewForgeDbContext
     DbSet<QuestionBankItem> QuestionBank { get; }
     DbSet<PracticalSchedule> PracticalSchedules { get; }
     DbSet<ExamSession> ExamSessions { get; }
+    DbSet<LessonMedia> LessonMedia { get; }
 
     DbSet<Recipe> Recipes { get; }
 

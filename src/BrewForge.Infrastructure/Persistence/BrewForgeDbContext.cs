@@ -43,6 +43,7 @@ public sealed class BrewForgeDbContext(DbContextOptions<BrewForgeDbContext> opti
     public DbSet<QuestionBankItem> QuestionBank => Set<QuestionBankItem>();
     public DbSet<PracticalSchedule> PracticalSchedules => Set<PracticalSchedule>();
     public DbSet<ExamSession> ExamSessions => Set<ExamSession>();
+    public DbSet<LessonMedia> LessonMedia => Set<LessonMedia>();
     public DbSet<Recipe> Recipes => Set<Recipe>();
     public DbSet<RecipeVersion> RecipeVersions => Set<RecipeVersion>();
     public DbSet<ValidationResult> ValidationResults => Set<ValidationResult>();
@@ -117,6 +118,8 @@ public sealed class BrewForgeDbContext(DbContextOptions<BrewForgeDbContext> opti
         {
             question.Property(q => q.OptionsJson).HasColumnType("jsonb");
         });
+
+        modelBuilder.Entity<LessonMedia>(media => media.HasIndex(m => new { m.LessonId, m.SortOrder }));
 
         modelBuilder.Entity<ExamSession>(exam =>
         {

@@ -22,7 +22,11 @@ public sealed record CourseModuleDto(long Id, long CourseId, ModuleType ModuleTy
 /// time the lesson is read and is never stored with the lesson (BR-22).
 /// </summary>
 public sealed record LessonDto(long Id, int LessonOrder, string Title, long? RecipeStepId, string? Content,
-    string? MediaUrl, bool Generated, object? Reference);
+    string? MediaUrl, bool Generated, object? Reference, IReadOnlyList<LessonMediaDto>? Media = null);
+
+/// <summary>An image or PDF attached to a lesson. <c>Kind</c> is IMAGE or DOCUMENT.</summary>
+public sealed record LessonMediaDto(long Id, long LessonId, string Url, string FileName, string ContentType,
+    string Kind, long SizeBytes, string? Caption, int? SourcePage, int SortOrder);
 
 public sealed record QuizDto(long Id, long CourseId, string Title, int PassScore, int QuestionCount);
 
