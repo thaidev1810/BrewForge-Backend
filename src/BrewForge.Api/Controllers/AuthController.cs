@@ -1,6 +1,7 @@
 using BrewForge.Application.Auth;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 
 namespace BrewForge.Api.Controllers;
 
@@ -9,7 +10,7 @@ namespace BrewForge.Api.Controllers;
 [Route("api/v1/auth")]
 public sealed class AuthController(AuthService auth) : ControllerBase
 {
-    [HttpPost("login"), AllowAnonymous]
+    [HttpPost("login"), AllowAnonymous, EnableRateLimiting(BrewForge.Api.Load.OverloadSetup.LoginPolicy)]
     public Task<LoginResponse> Login(LoginRequest request, CancellationToken cancellationToken) =>
         auth.LoginAsync(request, cancellationToken);
 

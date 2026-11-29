@@ -42,6 +42,7 @@ public sealed class BrewForgeDbContext(DbContextOptions<BrewForgeDbContext> opti
     public DbSet<SystemSetting> SystemSettings => Set<SystemSetting>();
     public DbSet<QuestionBankItem> QuestionBank => Set<QuestionBankItem>();
     public DbSet<PracticalSchedule> PracticalSchedules => Set<PracticalSchedule>();
+    public DbSet<ExamSession> ExamSessions => Set<ExamSession>();
     public DbSet<Recipe> Recipes => Set<Recipe>();
     public DbSet<RecipeVersion> RecipeVersions => Set<RecipeVersion>();
     public DbSet<ValidationResult> ValidationResults => Set<ValidationResult>();
@@ -115,6 +116,15 @@ public sealed class BrewForgeDbContext(DbContextOptions<BrewForgeDbContext> opti
         modelBuilder.Entity<QuestionBankItem>(question =>
         {
             question.Property(q => q.OptionsJson).HasColumnType("jsonb");
+        });
+
+        modelBuilder.Entity<ExamSession>(exam =>
+        {
+            exam.Property(e => e.EventsJson).HasColumnType("jsonb");
+            exam.Property(e => e.AnswersJson).HasColumnType("jsonb");
+            exam.Property(e => e.QuestionOrderJson).HasColumnType("jsonb");
+            exam.HasQueryFilter(e => BranchScope == null
+                || Enrollments.Any(en => en.Id == e.EnrollmentId && en.User.BranchId == BranchScope));
         });
 
         modelBuilder.Entity<PracticalSchedule>(schedule =>

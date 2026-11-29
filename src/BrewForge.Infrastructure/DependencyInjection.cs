@@ -3,14 +3,17 @@ using BrewForge.Application.Audit;
 using BrewForge.Application.Recipes.Drafting;
 using BrewForge.Application.Sales;
 using BrewForge.Infrastructure.Files;
+using BrewForge.Infrastructure.Forecasting;
 using BrewForge.Infrastructure.Llm;
 using BrewForge.Infrastructure.Notifications;
 using BrewForge.Infrastructure.Persistence;
 using BrewForge.Infrastructure.Security;
+using BrewForge.Infrastructure.Trends;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Options;
 
 namespace BrewForge.Infrastructure;
 
@@ -55,6 +58,22 @@ public static class DependencyInjection
         services.AddSingleton<IEmailSender, SmtpEmailSender>();
         services.Configure<WebPushOptions>(configuration.GetSection(WebPushOptions.Section));
         services.AddHttpClient<IPushSender, WebPushSender>(http => http.Timeout = TimeSpan.FromSeconds(20));
+
+        services.Configure<ModelApiOptions>(configuration.GetSection(ModelApiOptions.Section));
+        services.AddSingleton<ModelApiState>();
+        services.AddHttpClient<IForecastModel, RemoteForecastModel>((provider, http) =>
+                http.Timeout = TimeSpan.FromSeconds(Math.Clamp(
+                    provider.GetRequiredService<IOptions<ModelApiOptions>>().Value.TimeoutSeconds, 1, 30)))
+            .ConfigurePrimaryHttpMessageHandler(provider => RemoteForecastModel.CreateHandler(
+                provider.GetRequiredService<IOptions<ModelApiOptions>>().Value));
+
+        services.Configure<TrendFeedOptions>(configuration.GetSection(TrendFeedOptions.Section));
+        services.AddSingleton<TrendFeedCache>();
+        services.AddHttpClient<ITrendFeed, RssTrendFeed>(http =>
+        {
+            http.Timeout = TimeSpan.FromSeconds(20);
+            http.DefaultRequestHeaders.UserAgent.ParseAdd("BrewForge/1.0 (+trend suggestions)");
+        });
 
         services.Configure<LlmOptions>(configuration.GetSection(LlmOptions.Section));
         services.AddHttpClient<IRecipeDraftModel, OpenAiRecipeDraftModel>(http =>

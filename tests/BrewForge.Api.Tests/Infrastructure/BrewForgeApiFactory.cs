@@ -60,6 +60,11 @@ public sealed class BrewForgeApiFactory : WebApplicationFactory<Program>, IAsync
         builder.UseSetting("Scheduler:PilotEndIntervalMinutes", "0");
         builder.UseSetting("Scheduler:NotificationIntervalSeconds", "0");
         builder.UseSetting("Storage:PracticalVideoRoot", VideoRoot);
+        // The suite sends requests far faster than a person; the overload tests set their own limits.
+        builder.UseSetting("Overload:PerClientPerSecond", "100000");
+        builder.UseSetting("Overload:PerClientBurst", "100000");
+        builder.UseSetting("Overload:LoginPerMinute", "100000");
+        builder.UseSetting("Trends:Enabled", "false");
 
         // No test ever reaches a real language model.
         builder.ConfigureTestServices(services =>
@@ -71,6 +76,11 @@ public sealed class BrewForgeApiFactory : WebApplicationFactory<Program>, IAsync
             services.AddSingleton<IEmailSender>(Email);
             services.RemoveAll<IPushSender>();
             services.AddSingleton<IPushSender>(Push);
+            // Nor a real model server.
+            services.RemoveAll<IForecastModel>();
+            services.AddSingleton<IForecastModel>(Forecast);
+            services.RemoveAll<ITrendFeed>();
+            services.AddSingleton<ITrendFeed>(Trends);
         });
     }
 
@@ -82,6 +92,12 @@ public sealed class BrewForgeApiFactory : WebApplicationFactory<Program>, IAsync
 
     /// <summary>The push services the API sends to in tests.</summary>
     public FakePushSender Push { get; } = new();
+
+    /// <summary>The model server the API asks in tests. It does not answer unless a test says so.</summary>
+    public FakeForecastModel Forecast { get; } = new();
+
+    /// <summary>The outside trend source the API reads in tests.</summary>
+    public FakeTrendFeed Trends { get; } = new();
 
     public async Task InitializeAsync()
     {
@@ -97,6 +113,9 @@ public sealed class BrewForgeApiFactory : WebApplicationFactory<Program>, IAsync
         }
 
         _ = Server; // starts the host, which applies the schema and the seed
+
+        // Most tests hand quizzes in directly; the exam tests turn lockdown back on themselves.
+        await SetExamLockdownAsync(false);
     }
 
     async Task IAsyncLifetime.DisposeAsync()
@@ -105,6 +124,16 @@ public sealed class BrewForgeApiFactory : WebApplicationFactory<Program>, IAsync
         NpgsqlConnection.ClearAllPools();
         await ExecuteOnServerAsync($"DROP DATABASE IF EXISTS \"{_database}\" WITH (FORCE)");
         if (Directory.Exists(VideoRoot)) Directory.Delete(VideoRoot, recursive: true);
+    }
+
+    public async Task SetExamLockdownAsync(bool required)
+    {
+        await using var connection = new NpgsqlConnection(ConnectionString);
+        await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = "UPDATE system_setting SET value = @v WHERE setting_key = 'exam.lockdown_required'";
+        command.Parameters.AddWithValue("v", required ? "true" : "false");
+        await command.ExecuteNonQueryAsync();
     }
 
     /// <summary>A client carrying a valid access token of the seeded user.</summary>

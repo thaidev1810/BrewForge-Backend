@@ -84,9 +84,26 @@ public sealed class AssessmentService(IBrewForgeDbContext db, CourseService cour
 
     /// <summary>UC-15. 409 BR-32 if not eligible, 409 BR-33 if no retakes are left.</summary>
     public async Task<QuizAttemptResultDto> AttemptQuizAsync(long enrollmentId, QuizAttemptRequest request,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, bool fromExam = false)
     {
         var enrollment = await learning.FindAsync(enrollmentId, ownerOnly: true, cancellationToken);
+        if (!fromExam)
+        {
+            if (await db.ExamSessions.AnyAsync(s => s.EnrollmentId == enrollmentId && s.Status == ExamSessionStatus.Active,
+                    cancellationToken))
+            {
+                throw DomainException.RuleViolation(ExamSession.Rule,
+                    "An exam is open for this enrolment; answers are handed in through the exam.");
+            }
+            var lockdown = await db.SystemSettings.AsNoTracking()
+                .Where(s => s.SettingKey == Domain.MasterData.SystemSetting.ExamLockdownRequired)
+                .Select(s => s.Value).SingleOrDefaultAsync(cancellationToken);
+            if (lockdown == "true")
+            {
+                throw DomainException.RuleViolation(ExamSession.Rule,
+                    "This quiz is taken in exam mode: start an exam session first.");
+            }
+        }
         var course = await courses.FindAsync(enrollment.CourseId, cancellationToken);
         var (rules, attendance) = await evaluator.LoadAsync(enrollment, course.CourseType, cancellationToken);
 

@@ -21,6 +21,12 @@ public sealed class IntelligenceController(IntelligenceService intelligence) : C
     public Task<IReadOnlyList<AiModelInfoDto>> Models(CancellationToken cancellationToken) =>
         intelligence.GetModelsAsync(cancellationToken);
 
+    [HttpGet("model-server"), AuthorizeRoles(
+        RoleName.Admin, RoleName.RdSpecialist, RoleName.RdManager, RoleName.Trainer,
+        RoleName.QualityAuditor, RoleName.TrainingManager, RoleName.BranchManager)]
+    public Task<ModelServerStatusDto> ModelServer(CancellationToken cancellationToken) =>
+        intelligence.GetModelServerStatusAsync(cancellationToken);
+
     [HttpPost("sensory/analyze"), AuthorizeRoles(
         RoleName.Admin, RoleName.RdSpecialist, RoleName.RdManager, RoleName.Trainer, RoleName.QualityAuditor)]
     public Task<SensoryProfileDto> AnalyzeSensory(SensoryAnalyzeRequest request, CancellationToken cancellationToken) =>

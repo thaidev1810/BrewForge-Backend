@@ -50,6 +50,7 @@ public static class DependencyInjection
         services.AddScoped<TrainingClassService>();
         services.AddScoped<LearningService>();
         services.AddScoped<AssessmentService>();
+        services.AddScoped<ExamService>();
         services.AddScoped<LaunchReadinessService>();
         services.AddScoped<LaunchHistory>();
         services.AddScoped<LaunchStatusService>();
@@ -65,6 +66,7 @@ public static class DependencyInjection
         services.AddScoped<SalesAnalyticsService>();
         services.AddScoped<DashboardService>();
         services.AddScoped<IntelligenceService>();
+        services.AddScoped<Trends.TrendService>();
         return services;
     }
 }

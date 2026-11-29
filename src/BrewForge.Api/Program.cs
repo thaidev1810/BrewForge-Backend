@@ -1,6 +1,7 @@
 using BrewForge.Api.Auth;
 using BrewForge.Api.Errors;
 using BrewForge.Api.Json;
+using BrewForge.Api.Load;
 using BrewForge.Api.Scheduling;
 using BrewForge.Application;
 using BrewForge.Application.Abstractions;
@@ -62,6 +63,14 @@ builder.Services.AddCors(cors => cors.AddPolicy(frontendCors, policy =>
     policy.WithOrigins(origins).AllowAnyHeader().AllowAnyMethod();
 }));
 
+builder.Services.AddOverloadProtection(builder.Configuration);
+builder.Services.Configure<Microsoft.AspNetCore.Builder.ForwardedHeadersOptions>(forwarded =>
+{
+    // nginx on the same machine passes the visitor's address; only loopback proxies are trusted.
+    forwarded.ForwardedHeaders = Microsoft.AspNetCore.HttpOverrides.ForwardedHeaders.XForwardedFor
+        | Microsoft.AspNetCore.HttpOverrides.ForwardedHeaders.XForwardedProto;
+});
+
 builder.Services.AddOpenApi();
 
 var app = builder.Build();
@@ -72,6 +81,7 @@ if (app.Configuration.GetValue("Database:InitializeOnStartup", false))
     await scope.ServiceProvider.GetRequiredService<DatabaseInitializer>().InitializeAsync();
 }
 
+app.UseForwardedHeaders();
 app.UseMiddleware<ErrorEnvelopeMiddleware>();
 app.UseStatusCodePages(statusCode => ErrorEnvelope.WriteAsync(statusCode.HttpContext,
     statusCode.HttpContext.Response.StatusCode,
@@ -79,6 +89,8 @@ app.UseStatusCodePages(statusCode => ErrorEnvelope.WriteAsync(statusCode.HttpCon
 
 app.UseCors(frontendCors);
 app.UseAuthentication();
+// After authentication, so each signed-in user has a rate of their own.
+app.UseOverloadProtection();
 app.UseAuthorization();
 
 if (app.Environment.IsDevelopment())

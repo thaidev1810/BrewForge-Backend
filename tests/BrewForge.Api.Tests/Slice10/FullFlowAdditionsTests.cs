@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
@@ -220,5 +221,99 @@ public sealed class FullFlowAdditionsTests(BrewForgeApiFactory factory)
         Assert.True(opt.GetProperty("forecastComparison").GetArrayLength() == 30);
         Assert.True(opt.GetProperty("batchPrepPlan").GetArrayLength() > 0);
         Assert.True(opt.GetProperty("recommendations").GetArrayLength() > 0);
+    }
+
+    [Fact]
+    public async Task Finance_overview_uses_the_model_server_and_forecasts_net_cashflow_by_accounting()
+    {
+        using var rdManager = await factory.ClientForAsync(TestUsers.RdManager);
+        factory.Forecast.SpoilagePct = 5.0;
+        factory.Forecast.SpoilageAsked.Clear();
+        try
+        {
+            var overview = await (await rdManager.GetAsync("/api/v1/intelligence/finance/overview?days=30"))
+                .ShouldBeAsync(HttpStatusCode.OK);
+
+            Assert.EndsWith("+ Model API test", overview.GetProperty("modelName").GetString(), StringComparison.Ordinal);
+            Assert.NotEmpty(factory.Forecast.SpoilageAsked);
+            var waste = overview.GetProperty("spoilageWasteCostVnd").GetDecimal();
+            var cogs = overview.GetProperty("totalCogsVnd").GetDecimal();
+            Assert.InRange(waste / cogs, 0.0499m, 0.0501m);
+
+            foreach (var point in overview.GetProperty("timeline").EnumerateArray())
+            {
+                decimal Of(string name) => point.GetProperty(name).GetDecimal();
+                Assert.Equal(
+                    Of("cashInflowVnd") - Of("cogsOutflowVnd") - Of("wasteOutflowVnd") - Of("operatingOutflowVnd"),
+                    Of("netCashflowVnd"));
+            }
+        }
+        finally
+        {
+            factory.Forecast.SpoilagePct = null;
+        }
+    }
+
+    [Fact]
+    public async Task Finance_forecast_takes_its_weekend_shape_from_the_demand_model_and_says_so()
+    {
+        using var rdManager = await factory.ClientForAsync(TestUsers.RdManager);
+        factory.Forecast.SpoilagePct = 5.0;
+        factory.Forecast.Cups = (100, 120);
+        try
+        {
+            var overview = await (await rdManager.GetAsync("/api/v1/intelligence/finance/overview?days=30"))
+                .ShouldBeAsync(HttpStatusCode.OK);
+
+            var sources = overview.GetProperty("sources");
+            Assert.Equal("CONNECTED", sources.GetProperty("status").GetString());
+            Assert.True(sources.GetProperty("demandForecastFromModel").GetBoolean());
+            Assert.Equal(20.0, sources.GetProperty("weekendDemandLiftPct").GetDouble());
+            Assert.Equal(sources.GetProperty("spoilagePairsAsked").GetInt32(),
+                sources.GetProperty("spoilagePairsPredicted").GetInt32());
+
+            // The same number every weekday and every weekend day: the built-in growth trend is gone.
+            var forecast = overview.GetProperty("timeline").EnumerateArray()
+                .Where(p => p.GetProperty("isForecast").GetBoolean())
+                .ToLookup(
+                    p => DateOnly.ParseExact(p.GetProperty("date").GetString()!, "yyyy-MM-dd",
+                        CultureInfo.InvariantCulture).DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday,
+                    p => p.GetProperty("cupsSold").GetInt32());
+            var weekend = Assert.Single(forecast[true].Distinct());
+            var weekday = Assert.Single(forecast[false].Distinct());
+            Assert.True(weekend >= weekday);
+
+            var simulation = await (await rdManager.PostAsJsonAsync("/api/v1/intelligence/finance/optimize",
+                new { priceChangePct = 0, wasteReductionTargetPct = 0 })).ShouldBeAsync(HttpStatusCode.OK);
+            Assert.Equal(overview.GetProperty("spoilageRatePct").GetDouble(),
+                simulation.GetProperty("baselineSpoilagePct").GetDouble());
+
+            var server = await (await rdManager.GetAsync("/api/v1/intelligence/model-server"))
+                .ShouldBeAsync(HttpStatusCode.OK);
+            Assert.Equal("CONNECTED", server.GetProperty("status").GetString());
+            Assert.Equal(2, server.GetProperty("metrics").GetArrayLength());
+        }
+        finally
+        {
+            factory.Forecast.SpoilagePct = null;
+            factory.Forecast.Cups = null;
+        }
+    }
+
+    [Fact]
+    public async Task Without_a_model_server_the_overview_says_its_figures_are_estimates()
+    {
+        using var rdManager = await factory.ClientForAsync(TestUsers.RdManager);
+
+        var overview = await (await rdManager.GetAsync("/api/v1/intelligence/finance/overview?days=30"))
+            .ShouldBeAsync(HttpStatusCode.OK);
+        var sources = overview.GetProperty("sources");
+        Assert.Equal("NOT_CONFIGURED", sources.GetProperty("status").GetString());
+        Assert.False(sources.GetProperty("demandForecastFromModel").GetBoolean());
+        Assert.Equal(0, sources.GetProperty("spoilagePairsPredicted").GetInt32());
+
+        var server = await (await rdManager.GetAsync("/api/v1/intelligence/model-server"))
+            .ShouldBeAsync(HttpStatusCode.OK);
+        Assert.Equal("NOT_CONFIGURED", server.GetProperty("status").GetString());
     }
 }

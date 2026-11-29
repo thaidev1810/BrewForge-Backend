@@ -1,0 +1,14 @@
+# Server chưa có tên miền: HTTPS bằng chứng chỉ tự ký cho địa chỉ IP, backend ghim đúng chứng chỉ này.
+{
+	auto_https off
+	admin off
+	default_sni {$PUBLIC_IP}
+}
+:443 {
+	tls /certs/cert.pem /certs/key.pem
+	request_body {
+		max_size 1MB
+	}
+	encode gzip
+	reverse_proxy api:8000
+}

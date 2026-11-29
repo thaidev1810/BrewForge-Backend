@@ -8,12 +8,16 @@ public sealed class SystemSetting : INeverDeleted
     public const string CompanyName = "company.name";
     public const string AuditPassMark = "audit.pass_mark";
 
+    /// <summary>"true": a quiz counts only when taken in exam mode (lockdown, server-kept time).</summary>
+    public const string ExamLockdownRequired = "exam.lockdown_required";
+
     /// <summary>The settings that exist, with the check each value must pass.</summary>
     public static readonly IReadOnlyDictionary<string, Func<string, string?>> Known =
         new Dictionary<string, Func<string, string?>>
         {
             [CompanyName] = v => v.Length is >= 1 and <= 120 ? null : "must be 1 to 120 characters",
             [AuditPassMark] = v => int.TryParse(v, out var n) && n is >= 1 and <= 100 ? null : "must be a whole number from 1 to 100",
+            [ExamLockdownRequired] = v => v is "true" or "false" ? null : "must be true or false",
         };
 
     private SystemSetting() { }

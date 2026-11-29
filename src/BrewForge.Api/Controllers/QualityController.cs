@@ -35,6 +35,7 @@ public sealed class BranchAuditsController(QualityAuditService audits) : Control
     /// <summary>The photo of a checklist item. Returns the URL to put in the item's <c>evidenceUrl</c>.</summary>
     [HttpPost("evidence"), Authorize(Policy = Policies.QualityAuditor)]
     [RequestSizeLimit(EvidenceService.MaxBytes + 64 * 1024)]
+    [Microsoft.AspNetCore.Http.Timeouts.DisableRequestTimeout]
     [RequestFormLimits(MultipartBodyLengthLimit = EvidenceService.MaxBytes + 64 * 1024)]
     public async Task<ActionResult<EvidenceDto>> UploadEvidence([FromServices] EvidenceService evidence,
         CancellationToken cancellationToken)

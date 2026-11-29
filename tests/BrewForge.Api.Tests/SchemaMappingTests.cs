@@ -16,7 +16,7 @@ namespace BrewForge.Api.Tests;
 public sealed class SchemaMappingTests(BrewForgeApiFactory factory)
 {
     [Fact]
-    public async Task Migrations_create_the_45_tables_82_foreign_keys_and_3_triggers()
+    public async Task Migrations_create_the_46_tables_85_foreign_keys_and_3_triggers()
     {
         var (tables, foreignKeys, triggers) = await factory.WithDbAsync(async db => (
             await ScalarAsync(db, """SELECT count(*)::int AS "Value" FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE'"""),
@@ -26,9 +26,9 @@ public sealed class SchemaMappingTests(BrewForgeApiFactory factory)
         // The 34 tables and 62 foreign keys of the developer pack; the practical video with its three
         // foreign keys (002); notifications and push subscriptions with one each (003); categories and branch
         // audits with 7 foreign keys over four tables (004); products, question bank, practical schedule and
-        // settings with 8 over four more (005).
-        Assert.Equal(45, tables);
-        Assert.Equal(82, foreignKeys);
+        // settings with 8 over four more (005); exam sessions with 3 (006).
+        Assert.Equal(46, tables);
+        Assert.Equal(85, foreignKeys);
         Assert.Equal(3, triggers);
     }
 

@@ -19,9 +19,19 @@ namespace BrewForge.Application.Intelligence;
 /// 1. <c>BrewForge-SensoryTwin-v2.0</c>: Beverage sensory physics, chemistry &amp; barista execution diagnostics.
 /// 2. <c>BrewForge-FinOpt-v2.1</c>: Multi-head ML statistics, spoilage waste forecasting &amp; cashflow optimization.
 /// </summary>
-public sealed class IntelligenceService(IBrewForgeDbContext db, TimeProvider clock)
+public sealed class IntelligenceService(IBrewForgeDbContext db, TimeProvider clock, IForecastModel forecast)
 {
     private static readonly Lazy<ModelArtifact> Artifact = new(LoadArtifact);
+
+    /// <summary>Cost of one unit (g, ml or piece) of each ingredient the cost model knows.</summary>
+    public static IReadOnlyDictionary<string, decimal> IngredientUnitCostsVnd() =>
+        Artifact.Value.Catalog.Ingredients.ToDictionary(i => i.Key, i => i.Value.UnitCostVnd);
+
+    /// <summary>Packaging and equipment utilities, paid for every cup whatever the drink.</summary>
+    public static decimal PerCupOverheadVnd() =>
+        Artifact.Value.Catalog.PackagingCostPerCupVnd + Artifact.Value.Catalog.EquipmentUtilityPerCupVnd;
+
+    public static decimal LaborCostPerActiveSecondVnd() => Artifact.Value.Catalog.LaborCostPerActiveSecondVnd;
 
     private sealed class RidgeHead
     {
@@ -195,6 +205,24 @@ public sealed class IntelligenceService(IBrewForgeDbContext db, TimeProvider clo
     private static AiModelMetricDto ToMetric(string name, RidgeHead head) =>
         new(name, head.TrainMetrics.R2, head.TestMetrics.R2, head.TestMetrics.Rmse, head.TestMetrics.MapePct,
             head.FeatureImportance);
+
+    public async Task<ModelServerStatusDto> GetModelServerStatusAsync(CancellationToken cancellationToken)
+    {
+        var info = await forecast.GetInfoAsync(cancellationToken);
+        if (info is null)
+        {
+            var status = forecast.IsConfigured ? "NO_ANSWER" : "NOT_CONFIGURED";
+            return new ModelServerStatusDto(status, null, null, false, []);
+        }
+
+        return new ModelServerStatusDto(
+            "CONNECTED",
+            info.ModelVersion,
+            info.TrainedAt,
+            info.SimulatedTrainingData,
+            info.Metrics.Select(m => new ModelServerMetricDto(m.Name, m.TestR2, m.CeilingR2, m.TestMapePct))
+                .ToList());
+    }
 
     // ------------------------------------------------------------------ 2. Sensory Digital Twin
 
@@ -567,6 +595,60 @@ public sealed class IntelligenceService(IBrewForgeDbContext db, TimeProvider clo
             histDates = [.. Enumerable.Range(0, 14).Select(i => today.AddDays(-(13 - i)))];
         }
 
+        int BatchCountForBranch(Branch b) =>
+            art.Catalog.Branches.TryGetValue(b.BranchCode, out var spec) ? spec.AvgBatchPrepPerDay : 3;
+
+        double TrafficForBranch(Branch b) =>
+            art.Catalog.Branches.TryGetValue(b.BranchCode, out var spec) ? spec.TrafficMultiplier : 1.0;
+
+        // Share of ingredient cost lost to spoilage, once for each branch and drink that needs one.
+        var wastePairs = usedSyntheticFallback
+            ? branchStats.Keys.SelectMany(b => unitEconomics.Select(e => (BranchId: b, e.RecipeId))).ToList()
+            : sales.Where(s => branchStats.ContainsKey(s.BranchId) && recipeMap.ContainsKey(s.RecipeId))
+                .Select(s => (s.BranchId, s.RecipeId))
+                .Distinct()
+                .ToList();
+        var wasteAnswer = await forecast.PredictSpoilagePctAsync(
+            wastePairs.Select(p =>
+            {
+                var branch = branchStats[p.BranchId].Branch;
+                var bom = econByRecipe.GetValueOrDefault(p.RecipeId)?.BomBreakdown ?? [];
+                return new SpoilageInput(
+                    recipeMap[p.RecipeId].RecipeCode,
+                    bom.Select(i => new ShelfIngredient(i.IngredientCode, i.ShelfLifeHours)).ToList(),
+                    BatchCountForBranch(branch),
+                    CertRatioForBranch(branch));
+            }).ToList(),
+            cancellationToken);
+        var modelWaste = new Dictionary<(long BranchId, long RecipeId), double>();
+        for (var i = 0; i < wastePairs.Count; i++)
+        {
+            if (wasteAnswer?.Values[i] is { } pct) modelWaste[wastePairs[i]] = pct / 100.0;
+        }
+
+        // Cups per drink for a database that has no sales yet.
+        var modelCups = new Dictionary<(DateOnly Day, long BranchId, long RecipeId), double>();
+        ForecastResult? cupsAnswer = null;
+        if (usedSyntheticFallback)
+        {
+            var keys = (from day in histDates
+                        from branchKey in branchStats.Keys
+                        from econ in unitEconomics
+                        select (Day: day, BranchId: branchKey, econ.RecipeId)).ToList();
+            cupsAnswer = await forecast.PredictCupsAsync(
+                keys.Select(k =>
+                {
+                    var branch = branchStats[k.BranchId].Branch;
+                    return new DemandInput(econByRecipe[k.RecipeId].RecipeCode, k.Day, TrafficForBranch(branch),
+                        CertRatioForBranch(branch));
+                }).ToList(),
+                cancellationToken);
+            for (var i = 0; i < keys.Count; i++)
+            {
+                if (cupsAnswer?.Values[i] is { } cups) modelCups[keys[i]] = cups;
+            }
+        }
+
         foreach (var day in histDates)
         {
             int dayCups = 0;
@@ -581,22 +663,14 @@ public sealed class IntelligenceService(IBrewForgeDbContext db, TimeProvider clo
                     var price = econ?.CurrentPriceVnd ?? 50000m;
                     var bomMatAndPkg = (econ?.IngredientCostVnd ?? 14000m) + (econ?.PackagingCostVnd ?? 1850m) + (econ?.UtilityCostVnd ?? 650m);
                     var laborPerCup = econ?.LaborCostVnd ?? 1800m;
-                    var shelfHours = Math.Max(2.0, (double)(econ?.MinShelfLifeHours ?? 6));
-                    var certRatio = CertRatioForBranch(bAcc.Branch);
-                    var batchCount = art.Catalog.Branches.TryGetValue(bAcc.Branch.BranchCode, out var bs) ? bs.AvgBatchPrepPerDay : 3;
-
-                    // Predict spoilage % using trained ML SpoilageWastePredictor head
-                    var predWastePct = Math.Clamp(art.Models.SpoilageWastePredictor.Predict(new Dictionary<string, double>
-                    {
-                        ["inv_shelf_life"] = 1.0 / shelfHours,
-                        ["batch_prep_count"] = batchCount,
-                        ["certified_staff_ratio"] = certRatio,
-                        ["ambient_temp_c"] = 30.5,
-                    }) / 100.0, 0.015, 0.14);
+                    // The model server's answer, or the built-in estimate when there is none.
+                    var wasteRatio = modelWaste.TryGetValue((rec.BranchId, rec.RecipeId), out var predicted)
+                        ? predicted
+                        : BuiltInWasteRatio(art, econ, BatchCountForBranch(bAcc.Branch), CertRatioForBranch(bAcc.Branch));
 
                     var rev = rec.CupsSold * price;
                     var cogs = rec.CupsSold * bomMatAndPkg;
-                    var waste = Math.Round(cogs * (decimal)predWastePct, 0);
+                    var waste = Math.Round(cogs * (decimal)wasteRatio, 0);
                     var labor = rec.CupsSold * laborPerCup;
 
                     dayCups += rec.CupsSold;
@@ -614,15 +688,18 @@ public sealed class IntelligenceService(IBrewForgeDbContext db, TimeProvider clo
             }
             else
             {
-                // Empty test/sandbox database: compute baseline from trained ML demand head
+                // Empty test/sandbox database: the demand model gives the baseline
                 var isWeekend = day.DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday ? 1.0 : 0.0;
                 foreach (var bAcc in branchStats.Values)
                 {
                     var certRatio = CertRatioForBranch(bAcc.Branch);
-                    var trafficIdx = art.Catalog.Branches.TryGetValue(bAcc.Branch.BranchCode, out var bs) ? bs.TrafficMultiplier : 1.0;
+                    var trafficIdx = TrafficForBranch(bAcc.Branch);
                     foreach (var econ in unitEconomics)
                     {
-                        var predCups = Math.Max(10, (int)Math.Round(art.Models.DemandPredictor.Predict(new Dictionary<string, double>
+                        var key = (day, bAcc.Branch.Id, econ.RecipeId);
+                        var predCups = modelCups.TryGetValue(key, out var expected)
+                            ? Math.Max(0, (int)Math.Round(expected))
+                            : Math.Max(10, (int)Math.Round(art.Models.DemandPredictor.Predict(new Dictionary<string, double>
                         {
                             ["branch_traffic_idx"] = trafficIdx,
                             ["recipe_base_demand"] = 45.0,
@@ -635,7 +712,9 @@ public sealed class IntelligenceService(IBrewForgeDbContext db, TimeProvider clo
                         var bomMatAndPkg = econ.IngredientCostVnd + econ.PackagingCostVnd + econ.UtilityCostVnd;
                         var rev = predCups * econ.CurrentPriceVnd;
                         var cogs = predCups * bomMatAndPkg;
-                        var waste = Math.Round(cogs * 0.038m, 0);
+                        var waste = Math.Round(cogs * (modelWaste.TryGetValue((bAcc.Branch.Id, econ.RecipeId), out var share)
+                            ? (decimal)share
+                            : 0.038m), 0);
                         var labor = predCups * econ.LaborCostVnd;
 
                         dayCups += predCups;
@@ -682,7 +761,7 @@ public sealed class IntelligenceService(IBrewForgeDbContext db, TimeProvider clo
                 cumulative));
         }
 
-        // 30-Day Forward ML Forecast using DemandPredictor + SpoilageWastePredictor + CashflowForecaster
+        // 30-day forecast from the average of the history, which carries the predicted spoilage.
         const int forecastHorizon = 30;
         var avgHistDailyCups = Math.Max(1.0, (double)totalCups / histDates.Count);
         var avgPricePerCup = totalCups > 0 ? totalRev / totalCups : 50000m;
@@ -692,33 +771,49 @@ public sealed class IntelligenceService(IBrewForgeDbContext db, TimeProvider clo
         var dailyFixedBaseline = branches.Sum(DailyFixedForBranch);
 
         decimal forecastInflow = 0m, forecastNetCf = 0m;
-        var avgCertOverall = branches.Count > 0 ? branches.Average(CertRatioForBranch) : 0.85;
+
+        // The demand model says how a weekday and a weekend day compare for these drinks at these
+        // branches. The level of the forecast stays that of the recorded sales.
+        var nextMonday = NextDay(today, DayOfWeek.Monday);
+        var nextSaturday = NextDay(today, DayOfWeek.Saturday);
+        var dayTypeAnswer = await forecast.PredictCupsAsync(
+            wastePairs.SelectMany(p =>
+            {
+                var branch = branchStats[p.BranchId].Branch;
+                var weekdayInput = new DemandInput(recipeMap[p.RecipeId].RecipeCode, nextMonday,
+                    TrafficForBranch(branch), CertRatioForBranch(branch));
+                return new[] { weekdayInput, weekdayInput with { Date = nextSaturday } };
+            }).ToList(),
+            cancellationToken);
+
+        double weekdayCups = 0, weekendCups = 0;
+        for (var i = 0; dayTypeAnswer is not null && i + 1 < dayTypeAnswer.Values.Count; i += 2)
+        {
+            if (dayTypeAnswer.Values[i] is { } onWeekday && dayTypeAnswer.Values[i + 1] is { } onWeekend)
+            {
+                weekdayCups += onWeekday;
+                weekendCups += onWeekend;
+            }
+        }
+        var demandFromModel = weekdayCups > 0 && weekendCups > 0;
+        // What the model expects of an average day with the same mix of weekdays and weekends as the history.
+        var modelAverageDay = histDates.Average(d => IsWeekend(d) ? weekendCups : weekdayCups);
 
         for (var f = 1; f <= forecastHorizon; f++)
         {
             var fDate = today.AddDays(f);
-            var isWknd = fDate.DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday ? 1.0 : 0.0;
-            var weekendScale = isWknd > 0.5 ? 1.18 : 0.96;
-            var growthTrend = 1.0 + 0.0015 * f;
-            var fCups = (int)Math.Round(avgHistDailyCups * weekendScale * growthTrend);
+            // Without the model: a fixed weekend uplift and a small growth trend.
+            var dayScale = demandFromModel
+                ? (IsWeekend(fDate) ? weekendCups : weekdayCups) / modelAverageDay
+                : (IsWeekend(fDate) ? 1.18 : 0.96) * (1.0 + 0.0015 * f);
+            var fCups = (int)Math.Round(avgHistDailyCups * dayScale);
             var fInflow = Math.Round(fCups * avgPricePerCup, 0);
             var fCogs = Math.Round(fCups * avgBomPerCup, 0);
             var fWaste = Math.Round(fCogs * (decimal)avgWasteRatio, 0);
             var fLabor = Math.Round(fCups * avgLaborPerCup, 0);
 
-            // Calibrated ML Cashflow predictor refinement
-            var mlCfMillion = art.Models.CashflowForecaster.Predict(new Dictionary<string, double>
-            {
-                ["gross_revenue_million_vnd"] = (double)fInflow / 1_000_000.0,
-                ["total_cogs_million_vnd"] = (double)fCogs / 1_000_000.0,
-                ["waste_cost_million_vnd"] = (double)fWaste / 1_000_000.0,
-                ["labor_cost_million_vnd"] = (double)fLabor / 1_000_000.0,
-                ["is_weekend"] = isWknd,
-                ["certified_staff_ratio"] = avgCertOverall,
-            });
-            var accountingNet = fInflow - fCogs - fWaste - fLabor - dailyFixedBaseline;
-            // Blend exact cashflow accounting with ML predictor trend
-            var fNet = Math.Round(0.85m * accountingNet + 0.15m * ((decimal)mlCfMillion * 1_000_000m / Math.Max(1, recipes.Count)), 0);
+            // Net cashflow is an identity of the figures above; there is nothing to predict.
+            var fNet = fInflow - fCogs - fWaste - fLabor - dailyFixedBaseline;
             cumulative += fNet;
 
             forecastInflow += fInflow;
@@ -765,8 +860,41 @@ public sealed class IntelligenceService(IBrewForgeDbContext db, TimeProvider clo
                 bWastePct);
         }).ToList();
 
+        var modelVersion = wasteAnswer?.ModelVersion ?? dayTypeAnswer?.ModelVersion ?? cupsAnswer?.ModelVersion;
+        var sourceStatus = !forecast.IsConfigured ? "NOT_CONFIGURED"
+            : modelVersion is not null ? "CONNECTED"
+            : wastePairs.Count == 0 ? "NOT_ASKED"
+            : "NO_ANSWER";
+        var sources = new ForecastSourceDto(
+            sourceStatus,
+            modelVersion,
+            modelWaste.Count,
+            wastePairs.Count,
+            demandFromModel,
+            demandFromModel ? Math.Round((weekendCups / weekdayCups - 1.0) * 100.0, 1) : null,
+            usedSyntheticFallback);
+
+        var formulas = FinanceFormulas.Build(new FinanceFormulas.Facts(
+            HistoryDays: histDates.Count,
+            Cups: totalCups,
+            Revenue: totalRev,
+            Cogs: totalCogs,
+            Waste: totalWaste,
+            Labor: totalLabor,
+            Fixed: totalFixed,
+            AvgPricePerCup: avgPricePerCup,
+            AvgBomPerCup: avgBomPerCup,
+            AvgLaborPerCup: avgLaborPerCup,
+            DailyFixed: dailyFixedBaseline,
+            SpoilageRatePct: spoilageRatePct,
+            SpoilageFromModel: modelWaste.Count > 0,
+            HistoryEstimated: usedSyntheticFallback,
+            ForecastDays: forecastHorizon,
+            ForecastInflow: forecastInflow,
+            ForecastNet: forecastNetCf));
+
         return new FinanceOverviewDto(
-            art.ModelName,
+            modelVersion is null ? art.ModelName : $"{art.ModelName} + Model API {modelVersion}",
             art.TrainedAt,
             art.Models.CashflowForecaster.TestMetrics.R2,
             histDates.Count,
@@ -786,7 +914,37 @@ public sealed class IntelligenceService(IBrewForgeDbContext db, TimeProvider clo
             forecastInflow,
             forecastNetCf,
             timeline,
-            branchDtos);
+            branchDtos,
+            sources,
+            formulas);
+    }
+
+    private static bool IsWeekend(DateOnly day) => day.DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday;
+
+    /// <summary>The first date after <paramref name="from"/> that falls on <paramref name="dayOfWeek"/>.</summary>
+    private static DateOnly NextDay(DateOnly from, DayOfWeek dayOfWeek)
+    {
+        var day = from.AddDays(1);
+        while (day.DayOfWeek != dayOfWeek) day = day.AddDays(1);
+        return day;
+    }
+
+    /// <summary>The estimate used when the model server gives none for a drink.</summary>
+    private static double BuiltInWasteRatio(ModelArtifact art, RecipeUnitEconomicsDto? econ, int batchCount,
+        double certifiedStaffRatio)
+    {
+        var shelf = econ?.BomBreakdown
+            .Where(i => i.ShelfLifeHours > 0 && !ForecastIngredients.IsIceOrWater(i.IngredientCode))
+            .Select(i => (int?)i.ShelfLifeHours)
+            .Min() ?? econ?.MinShelfLifeHours ?? 6;
+        var pct = art.Models.SpoilageWastePredictor.Predict(new Dictionary<string, double>
+        {
+            ["inv_shelf_life"] = 1.0 / Math.Max(2.0, shelf),
+            ["batch_prep_count"] = batchCount,
+            ["certified_staff_ratio"] = certifiedStaffRatio,
+            ["ambient_temp_c"] = 30.5,
+        });
+        return Math.Clamp(pct / 100.0, 0.015, 0.14);
     }
 
     private sealed class BranchAcc(Branch branch)
@@ -976,10 +1134,12 @@ public sealed class IntelligenceService(IBrewForgeDbContext db, TimeProvider clo
         var demandChangePct = Math.Round((netDemandMultiplier - 1.0) * 100.0, 2);
 
         // Spoilage rate drops with higher batch prep frequency + targeted waste discipline
-        var baselineSpoilagePct = Math.Max(1.8, overview.SpoilageRatePct);
+        // The same rate the overview shows, so the two panels of the page agree.
+        var baselineSpoilagePct = overview.SpoilageRatePct;
         var batchEfficiencyFactor = Math.Max(0.0, (batches - 2) * 0.06);
         var effectiveWasteReduction = Math.Clamp(wasteCut + batchEfficiencyFactor, 0.0, 0.72);
-        var optimizedSpoilagePct = Math.Round(Math.Max(0.95, baselineSpoilagePct * (1.0 - effectiveWasteReduction)), 2);
+        var optimizedSpoilagePct = Math.Min(baselineSpoilagePct,
+            Math.Round(Math.Max(0.95, baselineSpoilagePct * (1.0 - effectiveWasteReduction)), 2));
 
         // Bulk sourcing & standard dosing discount achieved at higher volume/compliance (1.5%..3.5% COGS reduction)
         var bulkSourcingSavingsRate = mktLift >= 0.05 ? 0.025m : 0.015m;
@@ -1059,7 +1219,7 @@ public sealed class IntelligenceService(IBrewForgeDbContext db, TimeProvider clo
         var improvePct = base30Net != 0m ? Math.Round((double)(gain / Math.Abs(base30Net)) * 100.0, 2) : 0.0;
 
         return new FinanceOptimizationResultDto(
-            art.ModelName,
+            overview.ModelName,
             art.Models.CashflowForecaster.TestMetrics.R2,
             base30Rev,
             opt30Rev,

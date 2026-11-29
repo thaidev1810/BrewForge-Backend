@@ -59,6 +59,7 @@ public sealed class SalesController(SalesService sales, PosImportService imports
     /// </summary>
     [HttpPost("import"), Authorize(Policy = Policies.BranchManager)]
     [RequestSizeLimit(PosFileReader.MaxBytes + 64 * 1024)]
+    [Microsoft.AspNetCore.Http.Timeouts.DisableRequestTimeout]
     public async Task<PosImportResultDto> Import([FromHeader(Name = "Idempotency-Key")] string? idempotencyKey,
         CancellationToken cancellationToken)
     {

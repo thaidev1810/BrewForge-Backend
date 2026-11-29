@@ -184,6 +184,7 @@ public sealed class EnrollmentsController(LearningService learning) : Controller
     /// </summary>
     [HttpPost("enrollments/{id:long}/practical-videos"), Authorize(Policy = Policies.Trainer)]
     [RequestSizeLimit(PracticalVideo.MaxBytes + 64 * 1024)]
+    [Microsoft.AspNetCore.Http.Timeouts.DisableRequestTimeout]
     [RequestFormLimits(MultipartBodyLengthLimit = PracticalVideo.MaxBytes + 64 * 1024)]
     public async Task<ActionResult<PracticalVideoDto>> UploadPracticalVideo(long id,
         [FromServices] AssessmentService assessment, CancellationToken cancellationToken)

@@ -24,6 +24,32 @@ public sealed record AiModelInfoDto(
     IReadOnlyList<AiModelMetricDto> Metrics,
     IReadOnlyList<string> Capabilities);
 
+// ------------------------------------------------------------------ Model Server
+
+public sealed record ModelServerMetricDto(string Name, double TestR2, double CeilingR2, double TestMapePct);
+
+/// <summary><c>Status</c> is NOT_CONFIGURED, NO_ANSWER or CONNECTED.</summary>
+public sealed record ModelServerStatusDto(
+    string Status,
+    string? ModelVersion,
+    string? TrainedAt,
+    bool SimulatedTrainingData,
+    IReadOnlyList<ModelServerMetricDto> Metrics);
+
+/// <summary>
+/// Which figures of a finance overview came from the model server.
+/// <c>Status</c> is NOT_CONFIGURED, NOT_ASKED, NO_ANSWER or CONNECTED. A pair is one drink at one
+/// branch. <c>HistoryEstimated</c> means there are no sales, so the history itself is an estimate.
+/// </summary>
+public sealed record ForecastSourceDto(
+    string Status,
+    string? ModelVersion,
+    int SpoilagePairsPredicted,
+    int SpoilagePairsAsked,
+    bool DemandForecastFromModel,
+    double? WeekendDemandLiftPct,
+    bool HistoryEstimated);
+
 // ------------------------------------------------------------------ Sensory Digital Twin
 
 public sealed record SensoryAnalyzeRequest(
@@ -127,7 +153,27 @@ public sealed record FinanceOverviewDto(
     decimal Forecast30DayInflowVnd,
     decimal Forecast30DayNetCashflowVnd,
     IReadOnlyList<CashflowPointDto> Timeline,
-    IReadOnlyList<BranchFinanceBreakdownDto> Branches);
+    IReadOnlyList<BranchFinanceBreakdownDto> Branches,
+    ForecastSourceDto Sources,
+    IReadOnlyList<FinanceFormulaDto> Formulas);
+
+/// <summary>One input of a formula, with where its value comes from.</summary>
+public sealed record FormulaInputDto(string Key, string Label, double Value, string Unit, string Source);
+
+/// <summary>
+/// A formula behind a figure of the finance page, with the values it was computed from, so the
+/// reader can follow and check every number. <c>Key</c> is stable; the frontend re-evaluates the
+/// formula for what-if changes.
+/// </summary>
+public sealed record FinanceFormulaDto(
+    string Key,
+    string Group,
+    string Name,
+    string Expression,
+    IReadOnlyList<FormulaInputDto> Inputs,
+    double Result,
+    string Unit,
+    string Meaning);
 
 // ------------------------------------------------------------------ BOM Cost & Menu Engineering
 
