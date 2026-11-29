@@ -36,11 +36,15 @@ public sealed class LessonMediaTests(BrewForgeApiFactory factory)
         var uploaded = await (await UploadAsync(trainer, Png, "pha-che.png", "image/png")).ShouldBeAsync(HttpStatusCode.Created);
         var url = uploaded.GetProperty("url").GetString()!;
         Assert.StartsWith("/api/v1/media/lessons/", url);
+        // No file extension at the end, so a reverse proxy cannot mistake it for one of its own static files.
+        Assert.Matches(@"/[0-9a-f]{32}/(png|jpg|pdf)$", url);
         Assert.Equal("IMAGE", uploaded.GetProperty("kind").GetString());
 
         // Anyone holding the link can load it, as an <img> tag would.
         using var anonymous = factory.CreateClient();
         var served = await anonymous.GetAsync(url);
+        // The dotted form still works.
+        Assert.Equal(HttpStatusCode.OK, (await anonymous.GetAsync(System.Text.RegularExpressions.Regex.Replace(url, "/(png|jpg|pdf)$", ".$1"))).StatusCode);
         Assert.Equal(HttpStatusCode.OK, served.StatusCode);
         Assert.Equal("image/png", served.Content.Headers.ContentType?.MediaType);
         Assert.Equal(Png, await served.Content.ReadAsByteArrayAsync());

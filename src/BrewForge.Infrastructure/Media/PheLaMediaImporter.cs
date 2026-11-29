@@ -78,7 +78,7 @@ public sealed partial class PheLaMediaImporter(
             var saved = await storage.SaveAsync(file, Path.GetExtension(path).ToLowerInvariant(), LessonMediaService.MaxBytes,
                 cancellationToken);
             if (saved is null) return null;
-            return stored[relative] = (LessonMediaService.UrlPrefix + saved.Key, saved.SizeBytes);
+            return stored[relative] = (LessonMediaService.PublicUrl(saved.Key), saved.SizeBytes);
         }
 
         // Every picture of the book goes onto the server, attached or not, so trainers can use any of them.

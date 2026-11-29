@@ -45,12 +45,31 @@ public sealed partial class LessonMediaService(IBrewForgeDbContext db, IPractica
         var stored = await storage.SaveAsync(content, extension, MaxBytes, cancellationToken)
             ?? throw DomainException.Validation("The file is larger than 20 MB.", new ErrorDetail("file", "too large"));
         var name = Path.GetFileName(fileName!.Trim());
-        return new UploadedMediaDto(stored.Key, UrlPrefix + stored.Key, name, contentType,
+        return new UploadedMediaDto(stored.Key, PublicUrl(stored.Key), name, contentType,
             contentType == "application/pdf" ? "DOCUMENT" : "IMAGE", stored.SizeBytes);
     }
 
-    public MediaContent Open(string key)
+    /// <summary>
+    /// The address a stored file is served at. The extension becomes the last path segment
+    /// ("2026/11/&lt;guid&gt;/jpg"): web servers commonly route paths ending in ".jpg" or ".pdf" to their own
+    /// static files before the API proxy, and then the image never reaches the API.
+    /// </summary>
+    public static string PublicUrl(string key)
     {
+        var dot = key.LastIndexOf('.');
+        return UrlPrefix + (dot < 0 ? key : key[..dot] + "/" + key[(dot + 1)..]);
+    }
+
+    /// <summary>The storage key for a served path, in either form: "…/&lt;guid&gt;/jpg" or "…/&lt;guid&gt;.jpg".</summary>
+    public static string KeyOf(string path)
+    {
+        var match = PathShape().Match(path ?? "");
+        return match.Success ? $"{match.Groups[1].Value}.{match.Groups[2].Value}" : path ?? "";
+    }
+
+    public MediaContent Open(string path)
+    {
+        var key = KeyOf(path);
         var extension = Path.GetExtension(key ?? "").ToLowerInvariant();
         if (!KeyShape().IsMatch(key ?? "") || !Types.TryGetValue(extension, out var contentType)
             || storage.OpenRead(key!) is not { } stream)
@@ -65,7 +84,7 @@ public sealed partial class LessonMediaService(IBrewForgeDbContext db, IPractica
     {
         await EnsureLessonAsync(lessonId, cancellationToken);
         var url = request.Url?.Trim() ?? "";
-        var key = url.StartsWith(UrlPrefix, StringComparison.Ordinal) ? url[UrlPrefix.Length..] : "";
+        var key = url.StartsWith(UrlPrefix, StringComparison.Ordinal) ? KeyOf(url[UrlPrefix.Length..]) : "";
         var extension = Path.GetExtension(key).ToLowerInvariant();
         if (!KeyShape().IsMatch(key) || !Types.TryGetValue(extension, out var contentType))
         {
@@ -85,6 +104,7 @@ public sealed partial class LessonMediaService(IBrewForgeDbContext db, IPractica
             throw DomainException.RuleViolation("MEDIA-01", $"A lesson holds at most {LessonMedia.MaxPerLesson} files.");
         }
 
+        url = PublicUrl(key);
         var media = LessonMedia.Create(lessonId, url, request.FileName?.Trim() is { Length: > 0 } n ? n : Path.GetFileName(key),
             contentType, size, request.Caption, null,
             request.SortOrder ?? (existing.Count == 0 ? 0 : existing.Max(m => m.SortOrder) + 1),
@@ -128,4 +148,7 @@ public sealed partial class LessonMediaService(IBrewForgeDbContext db, IPractica
     // Keys the storage produced: yyyy/MM/<guid>.<extension>
     [GeneratedRegex(@"^\d{4}/\d{2}/[0-9a-f]{32}\.(jpg|jpeg|png|webp|gif|pdf)$")]
     private static partial Regex KeyShape();
+
+    [GeneratedRegex(@"^(\d{4}/\d{2}/[0-9a-f]{32})/(jpg|jpeg|png|webp|gif|pdf)$")]
+    private static partial Regex PathShape();
 }
