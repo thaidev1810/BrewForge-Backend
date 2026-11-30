@@ -35,8 +35,9 @@ public sealed class SchemaMappingTests(BrewForgeApiFactory factory)
         // obligations of corrective actions, with six foreign keys (020: 1 table, 6 foreign keys). The log of
         // schema scripts applied, for GET /system/info (022: 1 table, no foreign key).
         // 027 adds seven version-scoped trainer qualification tables and 25 foreign keys.
+        // 028 adds the branch manager who confirmed a launch (1 foreign key, G-13).
         Assert.Equal(76, tables);
-        Assert.Equal(178, foreignKeys);
+        Assert.Equal(179, foreignKeys);
         Assert.Equal(7, triggers);
     }
 

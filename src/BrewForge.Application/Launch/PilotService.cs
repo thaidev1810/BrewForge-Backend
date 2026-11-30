@@ -223,6 +223,15 @@ public sealed class PilotService(IBrewForgeDbContext db, LaunchReadinessService 
     /// </summary>
     public async Task<PilotDto> GoLiveAsync(long id, long branchId, CancellationToken cancellationToken)
     {
+        // F-16: the branch manager opens the sale at their own branch; the R&D manager may open it anywhere.
+        if (currentUser.Role == RoleName.BranchManager && currentUser.BranchId != branchId)
+        {
+            if (!await db.Branches.IgnoreQueryFilters().AnyAsync(b => b.Id == branchId, cancellationToken))
+            {
+                throw DomainException.NotFound("Branch", branchId);
+            }
+            throw DomainException.Forbidden(message: "A branch manager opens the sale at their own branch only.");
+        }
         var pilot = await FindAsync(id, cancellationToken);
         var recipeId = await RecipeIdOfAsync(pilot, cancellationToken);
         var rolledOut = pilot is { State: PilotState.Ended, Decision.Decision: LaunchDecisionType.Rollout };
@@ -233,16 +242,18 @@ public sealed class PilotService(IBrewForgeDbContext db, LaunchReadinessService 
                      ?? throw DomainException.NotFound("Launch status of branch", branchId);
         var certified = await readiness.CertifiedCountAsync(branchId, pilot.RecipeVersionId, cancellationToken);
         var now = clock.GetUtcNow();
+        // BR-45: a branch that has a manager opens only after the manager confirmed it is ready.
+        var confirmationRequired = (await LaunchNotices.BranchManagersOfAsync(db, branchId, cancellationToken)).Count > 0;
 
         var previousVersion = rolledOut
-            ? launch.OpenForSale(pilot.RecipeVersionId, pilot.MinCertifiedStaff, certified, now)
-            : pilot.GoLive(branchId, launch, certified, now);
+            ? launch.OpenForSale(pilot.RecipeVersionId, pilot.MinCertifiedStaff, certified, now, confirmationRequired)
+            : pilot.GoLive(branchId, launch, certified, now, confirmationRequired);
 
         if (previousVersion is not null) history.RecordVersionMove(launch, previousVersion);
         db.Audit(AuditEntities.BranchLaunchStatus, () => launch.Id, AuditActions.GoLive, new
         {
             pilotId = pilot.Id, branchId, recipeId, recipeVersionId = pilot.RecipeVersionId, certifiedCount = certified,
-            pilot.MinCertifiedStaff,
+            pilot.MinCertifiedStaff, launch.BranchConfirmedBy, openedBy = currentUser.UserId,
         });
         var drink = await LaunchNotices.DrinkAsync(db, recipeId, pilot.RecipeVersionId, cancellationToken);
         LaunchNotices.Tell(db, await LaunchNotices.BranchManagersOfAsync(db, branchId, cancellationToken),
@@ -294,8 +305,10 @@ public sealed class PilotService(IBrewForgeDbContext db, LaunchReadinessService 
         }
         else if (decision.Decision == LaunchDecisionType.Discontinue)
         {
+            // F-18: a SUSPENDED branch is withdrawn too.
             var live = await db.BranchLaunchStatuses
-                .Where(l => l.RecipeId == recipeId && pilotBranchIds.Contains(l.BranchId) && l.Status == LaunchStatus.Live
+                .Where(l => l.RecipeId == recipeId && pilotBranchIds.Contains(l.BranchId)
+                            && (l.Status == LaunchStatus.Live || l.Status == LaunchStatus.Suspended)
                             && l.RecipeVersionId == pilot.RecipeVersionId)
                 .ToListAsync(cancellationToken);
             foreach (var launch in live)
@@ -303,6 +316,23 @@ public sealed class PilotService(IBrewForgeDbContext db, LaunchReadinessService 
                 launch.Withdraw();
                 history.RecordWithdrawal(launch);
                 await LaunchNotices.AnnounceWithdrawalAsync(db, launch, clock.GetUtcNow(), cancellationToken);
+            }
+            await db.SaveChangesAsync(cancellationToken);
+
+            // F-18: when no branch sells the drink any more, its products leave the catalogue.
+            var stillOnMenu = await db.BranchLaunchStatuses.IgnoreQueryFilters()
+                .AnyAsync(l => l.RecipeId == recipeId
+                               && (l.Status == LaunchStatus.Live || l.Status == LaunchStatus.Suspended), cancellationToken);
+            if (!stillOnMenu)
+            {
+                var products = await db.Products.Where(p => p.RecipeId == recipeId && p.Status == CatalogStatus.Active)
+                    .ToListAsync(cancellationToken);
+                foreach (var product in products)
+                {
+                    product.Deactivate();
+                    db.Audit(AuditEntities.Product, () => product.Id, AuditActions.Deactivate,
+                        new { product.ProductCode, recipeId, pilotId = pilot.Id, reason = "DISCONTINUE" });
+                }
             }
         }
 

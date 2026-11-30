@@ -65,7 +65,8 @@ public sealed class SalesService(IBrewForgeDbContext db, LaunchHistory launchHis
         if (date > today) return [];
 
         var launches = await db.BranchLaunchStatuses.AsNoTracking()
-            .Where(l => l.BranchId == branch && (l.Status == LaunchStatus.Live || l.Status == LaunchStatus.Withdrawn))
+            .Where(l => l.BranchId == branch && (l.Status == LaunchStatus.Live || l.Status == LaunchStatus.Suspended
+                                                 || l.Status == LaunchStatus.Withdrawn))
             .ToListAsync(cancellationToken);
         var history = await launchHistory.LoadAsync([.. launches.Select(l => l.Id)], cancellationToken);
 

@@ -52,8 +52,11 @@ public sealed class PilotsController(PilotService pilots, PilotDemoPolicy demo) 
     public Task<PilotDto> Cancel(long id, CancellationToken cancellationToken) =>
         pilots.CancelAsync(id, cancellationToken);
 
-    /// <summary>The launch gate. 409 BR-23 if the branch is not READY.</summary>
-    [HttpPost("{id:long}/branches/{branchId:long}/go-live"), Authorize(Policy = Policies.RdManager)]
+    /// <summary>
+    /// The launch gate. 409 BR-23 if the branch is not READY, 409 BR-45 if its manager has not confirmed it.
+    /// F-16: the branch manager opens the sale at their own branch; the R&amp;D manager at any branch.
+    /// </summary>
+    [HttpPost("{id:long}/branches/{branchId:long}/go-live"), AuthorizeRoles(RoleName.RdManager, RoleName.BranchManager)]
     public Task<PilotDto> GoLive(long id, long branchId, CancellationToken cancellationToken) =>
         pilots.GoLiveAsync(id, branchId, cancellationToken);
 
@@ -79,7 +82,15 @@ public sealed class BranchLaunchStatusController(LaunchStatusService launches) :
         [FromQuery] string? status, CancellationToken cancellationToken) =>
         launches.ListAsync(branchId, recipeId, status, cancellationToken);
 
-    /// <summary>LIVE to WITHDRAWN. Not in the contract table; the state model gives it to the R&amp;D Manager.</summary>
+    /// <summary>
+    /// BR-45 (F-15): the branch manager confirms that their branch is ready to sell the drink. 409 BR-45 when the
+    /// branch has fewer certified staff than it needs; 403 for another branch.
+    /// </summary>
+    [HttpPost("{id:long}/confirm-readiness"), Authorize(Policy = Policies.BranchManager)]
+    public Task<BranchLaunchStatusDto> ConfirmReadiness(long id, CancellationToken cancellationToken) =>
+        launches.ConfirmReadinessAsync(id, cancellationToken);
+
+    /// <summary>LIVE or SUSPENDED to WITHDRAWN. Not in the contract table; the state model gives it to the R&amp;D Manager.</summary>
     [HttpPost("{id:long}/withdraw"), Authorize(Policy = Policies.RdManager)]
     public Task<BranchLaunchStatusDto> Withdraw(long id, CancellationToken cancellationToken) =>
         launches.WithdrawAsync(id, cancellationToken);
