@@ -17,6 +17,17 @@ public sealed record EditLessonMediaRequest(string? Caption, int? SortOrder);
 
 public sealed record MediaContent(Stream Content, string ContentType);
 
+/// <summary>One file of the library with the course and lesson it is shown in.</summary>
+public sealed record MediaLibraryItemDto(long Id, long LessonId, string LessonTitle, long CourseId, string CourseTitle,
+    string ModuleType, string Url, string FileName, string ContentType, string Kind, long SizeBytes, string? Caption,
+    int? SourcePage, int SortOrder, DateTimeOffset CreatedAt);
+
+public sealed record MediaLibraryCourseDto(long CourseId, string CourseTitle, int Files);
+
+/// <summary>Every file of every course in one place, with the courses that have files and the PDF pages they come from.</summary>
+public sealed record MediaLibraryDto(IReadOnlyList<MediaLibraryItemDto> Items, int Page, int Size, int Total,
+    IReadOnlyList<MediaLibraryCourseDto> Courses, IReadOnlyList<int> SourcePages, int Images, int Documents);
+
 /// <summary>
 /// Images and PDFs for lessons: the trainer uploads a file, the API keeps it on its own disk and serves
 /// it, and the lesson points at it. Files are never taken from another site.
@@ -65,6 +76,63 @@ public sealed partial class LessonMediaService(IBrewForgeDbContext db, IPractica
     {
         var match = PathShape().Match(path ?? "");
         return match.Success ? $"{match.Groups[1].Value}.{match.Groups[2].Value}" : path ?? "";
+    }
+
+    /// <summary>Lists the files of all lessons. Filters: course, kind (IMAGE or DOCUMENT), source page of the PDF, text.</summary>
+    public async Task<MediaLibraryDto> LibraryAsync(long? courseId, string? kind, int? sourcePage, string? search,
+        int page, int size, CancellationToken cancellationToken)
+    {
+        new FieldErrors()
+            .Check(page >= 1, "page", "must be 1 or greater")
+            .Check(size is >= 1 and <= 100, "size", "must be between 1 and 100")
+            .Check(kind is null or "IMAGE" or "DOCUMENT", "kind", "must be IMAGE or DOCUMENT")
+            .ThrowIfAny();
+
+        var all =
+            from m in db.LessonMedia
+            join row in db.Courses.SelectMany(c => c.Modules.SelectMany(module => module.Lessons.Select(l => new
+            {
+                LessonId = l.Id, LessonTitle = l.Title, CourseId = c.Id, CourseTitle = c.Title, module.ModuleType,
+            }))) on m.LessonId equals row.LessonId
+            select new
+            {
+                m.Id, m.LessonId, row.LessonTitle, row.CourseId, row.CourseTitle, row.ModuleType, m.Url, m.FileName,
+                m.ContentType, m.SizeBytes, m.Caption, m.SourcePage, m.SortOrder, m.CreatedAt,
+            };
+
+        var query = all;
+        if (courseId is { } cid) query = query.Where(x => x.CourseId == cid);
+        if (kind == "DOCUMENT") query = query.Where(x => !x.ContentType.StartsWith("image/"));
+        if (kind == "IMAGE") query = query.Where(x => x.ContentType.StartsWith("image/"));
+        if (sourcePage is { } sp) query = query.Where(x => x.SourcePage == sp);
+        if (!string.IsNullOrWhiteSpace(search))
+        {
+            var term = search.Trim().ToLower();
+            query = query.Where(x => x.FileName.ToLower().Contains(term) || (x.Caption ?? "").ToLower().Contains(term)
+                || x.LessonTitle.ToLower().Contains(term) || x.CourseTitle.ToLower().Contains(term));
+        }
+
+        var total = await query.CountAsync(cancellationToken);
+        var images = await query.CountAsync(x => x.ContentType.StartsWith("image/"), cancellationToken);
+        var rows = await query.OrderByDescending(x => x.CreatedAt).ThenBy(x => x.CourseId).ThenBy(x => x.SourcePage)
+            .ThenBy(x => x.SortOrder).ThenBy(x => x.Id)
+            .Skip((page - 1) * size).Take(size).ToListAsync(cancellationToken);
+
+        // The filter lists describe the whole library, not the current filter, so choosing one never empties the others.
+        var courses = (await all.GroupBy(x => new { x.CourseId, x.CourseTitle })
+            .Select(g => new { g.Key.CourseId, g.Key.CourseTitle, Files = g.Count() })
+            .ToListAsync(cancellationToken))
+            .OrderBy(c => c.CourseTitle, StringComparer.CurrentCultureIgnoreCase)
+            .Select(c => new MediaLibraryCourseDto(c.CourseId, c.CourseTitle, c.Files)).ToList();
+        var pages = await all.Where(x => x.SourcePage != null && (courseId == null || x.CourseId == courseId))
+            .Select(x => x.SourcePage!.Value).Distinct().OrderBy(p => p).ToListAsync(cancellationToken);
+
+        return new MediaLibraryDto(
+            [.. rows.Select(x => new MediaLibraryItemDto(x.Id, x.LessonId, x.LessonTitle, x.CourseId, x.CourseTitle,
+                x.ModuleType.ToString(), x.Url, x.FileName, x.ContentType,
+                x.ContentType.StartsWith("image/", StringComparison.Ordinal) ? "IMAGE" : "DOCUMENT", x.SizeBytes,
+                x.Caption, x.SourcePage, x.SortOrder, x.CreatedAt))],
+            page, size, total, courses, pages, images, total - images);
     }
 
     public MediaContent Open(string path)

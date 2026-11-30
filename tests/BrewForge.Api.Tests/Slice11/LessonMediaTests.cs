@@ -99,4 +99,40 @@ public sealed class LessonMediaTests(BrewForgeApiFactory factory)
         Assert.Equal([6, 8], PheLaMediaImporter.CitedPages("[Phê La - Trang 6 & 8] Tại sao"));
         Assert.Empty(PheLaMediaImporter.CitedPages("Không có trang"));
     }
+
+    [Fact]
+    public async Task The_media_library_lists_every_file_with_its_course_and_filters_by_course_kind_and_text()
+    {
+        using var trainer = await factory.ClientForAsync(TestUsers.Trainer);
+        var course = await factory.NewCourseAsync();
+        var courseId = course.GetProperty("id").GetInt64();
+        var lessonId = course.GetProperty("modules").EnumerateArray()
+            .SelectMany(m => m.GetProperty("lessons").EnumerateArray()).First().GetProperty("id").GetInt64();
+        var png = await (await UploadAsync(trainer, Png, "thu-vien-anh.png", "image/png")).Content.ReadFromJsonAsync<JsonElement>();
+        var pdf = await (await UploadAsync(trainer, "%PDF-1.4\n%%EOF"u8.ToArray(), "so-tay.pdf", "application/pdf"))
+            .Content.ReadFromJsonAsync<JsonElement>();
+        foreach (var uploaded in new[] { png, pdf })
+        {
+            await (await trainer.PostAsJsonAsync($"/api/v1/lessons/{lessonId}/media",
+                new { url = uploaded.GetProperty("url").GetString(), caption = "Thư viện " + uploaded.GetProperty("fileName").GetString() }))
+                .ShouldBeAsync(HttpStatusCode.Created);
+        }
+
+        var all = await trainer.GetFromJsonAsync<JsonElement>($"/api/v1/lesson-media?courseId={courseId}");
+        Assert.Equal(2, all.GetProperty("total").GetInt32());
+        Assert.Equal(courseId, all.GetProperty("items")[0].GetProperty("courseId").GetInt64());
+        Assert.Contains(all.GetProperty("courses").EnumerateArray(), c => c.GetProperty("courseId").GetInt64() == courseId);
+
+        var docs = await trainer.GetFromJsonAsync<JsonElement>($"/api/v1/lesson-media?courseId={courseId}&kind=DOCUMENT");
+        Assert.Equal(1, docs.GetProperty("total").GetInt32());
+        Assert.Equal("DOCUMENT", docs.GetProperty("items")[0].GetProperty("kind").GetString());
+
+        // The search ignores case, also for Vietnamese letters, and looks in captions.
+        var found = await trainer.GetFromJsonAsync<JsonElement>($"/api/v1/lesson-media?courseId={courseId}&q=THƯ%20VIỆN%20THU-VIEN");
+        Assert.Equal(1, found.GetProperty("total").GetInt32());
+        var byName = await trainer.GetFromJsonAsync<JsonElement>($"/api/v1/lesson-media?courseId={courseId}&q=so-tay");
+        Assert.Equal(1, byName.GetProperty("total").GetInt32());
+
+        await (await trainer.GetAsync("/api/v1/lesson-media?kind=VIDEO")).ShouldBeAsync(HttpStatusCode.BadRequest);
+    }
 }

@@ -216,6 +216,7 @@ public static class AuthorizationMatrix
         new("GET", "/system/health", Nobody, Anonymous: true),
         new("POST", "/courses/lessons/media", TrainerOnly),
         new("GET", "/media/lessons/{**key}", Nobody, Anonymous: true),
+        new("GET", "/lesson-media", TrainerOnly),
         new("POST", "/lessons/{id}/media", TrainerOnly),
         new("PUT", "/lesson-media/{id}", TrainerOnly),
         new("DELETE", "/lesson-media/{id}", TrainerOnly),

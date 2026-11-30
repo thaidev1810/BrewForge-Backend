@@ -45,6 +45,13 @@ public sealed class LessonMediaController(LessonMediaService media) : Controller
         return File(file.Content, file.ContentType, enableRangeProcessing: true);
     }
 
+    /// <summary>The media library: all files of all lessons, filtered by course, kind, PDF page or text.</summary>
+    [HttpGet("lesson-media"), Authorize(Policy = Policies.Trainer)]
+    public Task<MediaLibraryDto> Library([FromQuery] long? courseId, [FromQuery] string? kind,
+        [FromQuery] int? sourcePage, [FromQuery] string? q, [FromQuery] int page = 1, [FromQuery] int size = 24,
+        CancellationToken cancellationToken = default) =>
+        media.LibraryAsync(courseId, kind, sourcePage, q, page, size, cancellationToken);
+
     [HttpPost("lessons/{id:long}/media"), Authorize(Policy = Policies.Trainer)]
     public async Task<ActionResult<LessonMediaDto>> Attach(long id, AttachLessonMediaRequest request,
         CancellationToken cancellationToken) =>
