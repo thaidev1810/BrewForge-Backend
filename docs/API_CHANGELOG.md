@@ -15,6 +15,39 @@ Lỗi nghiệp vụ trả về `409` với envelope chuẩn, trường `rule` ch
 
 ---
 
+## 2026-11-30 — G-13 (WF-04): quản lý chi nhánh xác nhận sẵn sàng, tạm ngưng bán, DISCONTINUE
+
+### ⚠️ Breaking (hành vi)
+
+- **BR-45 — mở bán cần quản lý chi nhánh xác nhận.** `POST /pilots/{id}/branches/{branchId}/go-live` ở một chi nhánh
+  **có** Branch Manager → `409`, `rule: "BR-45"` cho tới khi quản lý đó gọi `confirm-readiness` (bên dưới). Chi nhánh
+  không có Branch Manager thì như cũ (chỉ cần đủ nhân viên có chứng chỉ, BR-23). FE: thêm nút "Xác nhận sẵn sàng"
+  cho Branch Manager ở màn Ra mắt Đồ uống khi món ở `READY`.
+- **Trạng thái mới `SUSPENDED` của `branch-launch-status`** (`status` ∈ `PREPARING`, `READY`, `LIVE`, `SUSPENDED`,
+  `WITHDRAWN`). FE phải hiển thị được giá trị mới (nhãn "Tạm ngưng bán").
+
+### Mới
+
+| Endpoint / trường | Ai dùng | Mô tả |
+|---|---|---|
+| `POST /branch-launch-status/{id}/confirm-readiness` | Branch Manager (chi nhánh của mình) | Xác nhận chi nhánh sẵn sàng bán món. Đếm nhân viên có chứng chỉ ngay lúc gọi: thiếu → `409`, `rule: "BR-45"`; chi nhánh khác → `403`. Trả về `BranchLaunchStatusDto`. Xác nhận mất khi chi nhánh tụt dưới ngưỡng hoặc món được lên kế hoạch lại. |
+| `branchConfirmedAt` trong `GET /branch-launch-status` | R&D Manager, Branch Manager | Thời điểm quản lý chi nhánh xác nhận, `null` nếu chưa. |
+| Branch Manager được gọi `POST /pilots/{id}/branches/{branchId}/go-live` | Branch Manager | Mở bán tại **chi nhánh của mình** (chi nhánh khác → `403`). R&D Manager vẫn mở được mọi chi nhánh. |
+
+### Thay đổi hành vi
+
+- **BR-46 — audit trượt một mục critical ⇒ món chuyển `SUSPENDED` tại chi nhánh**, kèm thông báo "Sale suspended" cho
+  Branch Manager và R&D Manager. Đóng hành động khắc phục (`POST /corrective-actions/{id}/close`) ⇒ món về `LIVE`
+  ("Sale resumed"), trừ khi còn hành động khắc phục khác đang mở cho cùng món ở cùng chi nhánh. Audit trượt vì điểm
+  nhưng không có mục critical: không tạm ngưng.
+- **Doanh số những ngày bị tạm ngưng bị từ chối**: `POST /sales` → `409`, `rule: "BR-46"`; trong `POST /sales/import`
+  là lỗi từng dòng (mã `MSG-E22`). Ngày bắt đầu tạm ngưng và ngày bán lại vẫn nhập được.
+- **`POST /branch-launch-status/{id}/withdraw` nhận cả món đang `SUSPENDED`.**
+- **Quyết định `DISCONTINUE`** (`POST /pilots/{id}/decision`) rút cả chi nhánh đang `SUSPENDED`; khi không còn chi nhánh
+  nào bán món, sản phẩm của công thức chuyển `INACTIVE`.
+
+---
+
 ## 2026-11-18 — BE-02 → BE-05: impact cũ, mã lỗi phiên, thông tin bản chạy, tham chiếu thông báo
 
 ### ⚠️ Breaking (hành vi)

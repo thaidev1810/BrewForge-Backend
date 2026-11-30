@@ -1,0 +1,55 @@
+# RF-05 (Review 2): a staging environment that anyone of the team can bring up the same way.
+#
+#   cp .env.staging.example .env.staging     # then set the secrets in it
+#   docker compose -f docker-compose.staging.yml --env-file .env.staging up -d --build
+#
+# The API applies db/migrations and seeds the reference and demo data on start-up; the seed only inserts
+# what is missing, so it can run on every start. scripts/staging-reset.ps1 (or .sh) starts from an empty
+# database again. The API answers on http://localhost:${STAGING_PORT:-5180}, Swagger UI under /swagger.
+name: brewforge-staging
+
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: brewforge
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD in .env.staging}
+      POSTGRES_DB: brewforge
+    volumes:
+      - staging-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U brewforge -d brewforge"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: brewforge-api:staging
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      ASPNETCORE_ENVIRONMENT: Staging
+      ConnectionStrings__BrewForge: Host=db;Port=5432;Database=brewforge;Username=brewforge;Password=${DB_PASSWORD}
+      Jwt__SigningKey: ${JWT_SIGNING_KEY:?set JWT_SIGNING_KEY in .env.staging}
+      Database__InitializeOnStartup: "true"
+      Seed__Enabled: "true"
+      Seed__DefaultPassword: ${SEED_PASSWORD:?set SEED_PASSWORD in .env.staging}
+      Cors__AllowedOrigins__0: ${FRONTEND_ORIGIN:-http://localhost:5173}
+      OpenApi__Enabled: "true"
+      Llm__ApiKey: ${LLM_API_KEY:-}
+      Llm__BaseUrl: ${LLM_BASE_URL:-https://api.openai.com/v1}
+      Llm__Model: ${LLM_MODEL:-}
+    ports:
+      - "${STAGING_PORT:-5180}:8080"
+    volumes:
+      - staging-media:/data
+    restart: unless-stopped
+
+volumes:
+  staging-pgdata:
+  staging-media:
