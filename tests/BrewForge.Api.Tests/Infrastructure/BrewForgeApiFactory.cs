@@ -12,6 +12,8 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
+using Microsoft.IdentityModel.JsonWebTokens;
 using Npgsql;
 
 namespace BrewForge.Api.Tests.Infrastructure;
@@ -40,6 +42,12 @@ public sealed class BrewForgeApiFactory : WebApplicationFactory<Program>, IAsync
     private int? _browserPort;
     private int _browserFrontendPort = 5176;
     private bool _attachedBrowserDatabase;
+    private bool _pilotDemoEnabled;
+    public void EnablePilotDemo() => _pilotDemoEnabled = true;
+    private bool _ownedRealPush;
+    public void EnableOwnedRealPush() { RetainStandaloneEvidence(); _ownedRealPush = true; }
+    private TimeProvider? _pilotClock;
+    public void UsePilotClock(TimeProvider value) => _pilotClock = value;
     public string TestDatabaseName => _database;
 
     public void RetainStandaloneEvidence()
@@ -53,7 +61,7 @@ public sealed class BrewForgeApiFactory : WebApplicationFactory<Program>, IAsync
     // their existing ephemeral lifecycle; browser resources survive for review.
     public void EnableBrowserHost(int port, int frontendPort = 5176)
     {
-        if (!((port == 5114 && frontendPort == 5176) || (port == 5115 && frontendPort == 5177))) throw new ArgumentOutOfRangeException(nameof(port));
+        if (!((port == 5114 && frontendPort == 5176) || (port == 5115 && frontendPort == 5177) || (port == 5120 && frontendPort == 5180) || (port == 5121 && frontendPort == 5181))) throw new ArgumentOutOfRangeException(nameof(port));
         var target = new NpgsqlConnectionStringBuilder(_server);
         if (target.Host is not ("localhost" or "127.0.0.1" or "::1"))
             throw new InvalidOperationException("Browser test database must use a loopback server.");
@@ -69,7 +77,7 @@ public sealed class BrewForgeApiFactory : WebApplicationFactory<Program>, IAsync
     /// <summary>Reopen only an explicitly retained loopback browser-test database, without migration/seed.</summary>
     public void AttachRetainedBrowserDatabase(string database, string storage)
     {
-        if (!_retainBrowserResources || !_browserPort.HasValue || !System.Text.RegularExpressions.Regex.IsMatch(database, "^brewforge_test_[a-f0-9]{32}$"))
+        if (!_retainBrowserResources || !System.Text.RegularExpressions.Regex.IsMatch(database, "^brewforge_test_[a-f0-9]{32}$"))
             throw new InvalidOperationException("Only a retained isolated browser-test database can be reopened.");
         var root = Path.GetFullPath(storage);
         var parentPath = Path.GetDirectoryName(root);
@@ -91,6 +99,15 @@ public sealed class BrewForgeApiFactory : WebApplicationFactory<Program>, IAsync
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         builder.UseEnvironment("Testing");
+        if (_ownedRealPush)
+        {
+            builder.ConfigureLogging(logging=>logging.AddFilter("System.Net.Http.HttpClient",LogLevel.None));
+            var secretPath=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),"Microsoft","UserSecrets","BrewForge.Api.Local","secrets.json");
+            using var secret=JsonDocument.Parse(File.ReadAllText(secretPath));
+            foreach(var key in new[]{"WebPush:Subject","WebPush:PublicKey","WebPush:PrivateKey"})
+                builder.UseSetting(key,secret.RootElement.GetProperty(key).GetString());
+        }
+        builder.UseSetting("PilotDemo:Enabled", _pilotDemoEnabled ? "true" : "false");
         if (_browserPort.HasValue) builder.UseSetting("Cors:AllowedOrigins:0", "http://localhost:" + _browserFrontendPort);
         builder.UseSetting("ConnectionStrings:BrewForge", ConnectionString);
         builder.UseSetting("Jwt:SigningKey", "integration-test-signing-key-0123456789-abcdefghij");
@@ -110,6 +127,15 @@ public sealed class BrewForgeApiFactory : WebApplicationFactory<Program>, IAsync
         // No test ever reaches a real language model.
         builder.ConfigureTestServices(services =>
         {
+            if (_pilotClock is not null) {
+                services.RemoveAll<BrewForge.Application.Launch.PilotService>();
+                services.AddScoped(p => new BrewForge.Application.Launch.PilotService(
+                    p.GetRequiredService<BrewForge.Application.Abstractions.IBrewForgeDbContext>(),
+                    p.GetRequiredService<BrewForge.Application.Launch.LaunchReadinessService>(),
+                    p.GetRequiredService<BrewForge.Application.Launch.LaunchHistory>(),
+                    p.GetRequiredService<BrewForge.Application.Abstractions.ICurrentUser>(), _pilotClock,
+                    p.GetRequiredService<BrewForge.Application.Launch.PilotDemoPolicy>()));
+            }
             services.RemoveAll<IRecipeDraftModel>();
             services.AddSingleton<IRecipeDraftModel>(DraftModel);
             // Nor a real mail server or push service.
@@ -117,6 +143,11 @@ public sealed class BrewForgeApiFactory : WebApplicationFactory<Program>, IAsync
             services.AddSingleton<IEmailSender>(Email);
             services.RemoveAll<IPushSender>();
             services.AddSingleton<IPushSender>(Push);
+            if (_ownedRealPush)
+            {
+                services.RemoveAll<IPushSender>();
+                services.AddHttpClient<IPushSender,BrewForge.Infrastructure.Notifications.WebPushSender>(http=>http.Timeout=TimeSpan.FromSeconds(20));
+            }
         });
     }
 
@@ -165,7 +196,11 @@ public sealed class BrewForgeApiFactory : WebApplicationFactory<Program>, IAsync
     /// <summary>A client carrying a valid access token of the seeded user.</summary>
     public async Task<HttpClient> ClientForAsync(string username)
     {
-        if (!_accessTokens.TryGetValue(username, out var token))
+        // A full run may outlive the ordinary 15-minute access token. Authenticate a new client
+        // with a fresh token instead of making unrelated later tests fail with TOKEN_EXPIRED.
+        // Production lifetimes and explicit auth/expiry test clients remain unchanged.
+        if (!_accessTokens.TryGetValue(username, out var token)
+            || new JsonWebToken(token).ValidTo <= (_pilotClock?.GetUtcNow().UtcDateTime ?? DateTime.UtcNow).AddMinutes(1))
         {
             token = (await LoginAsync(username)).AccessToken;
             _accessTokens[username] = token;

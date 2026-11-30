@@ -514,8 +514,11 @@ public sealed class CourseApiTests(BrewForgeApiFactory factory)
         Assert.False(meBefore.GetProperty("eligible").GetBoolean());
         Assert.Equal(JsonValueKind.String, meBefore.GetProperty("reason").ValueKind);
 
-        // Certified on the version: now eligible, no reason given.
+        // A certificate alone is insufficient; actual teaching qualification makes the trainer eligible.
         await factory.CertifyAsync(trainerId, courseId, versionId);
+        var certificateOnly = await (await trainer.GetAsync(url)).ShouldBeAsync(HttpStatusCode.OK);
+        Assert.False(certificateOnly.GetProperty("items").EnumerateArray().Single(t => t.GetProperty("id").GetInt64() == trainerId).GetProperty("eligible").GetBoolean());
+        await factory.QualifyWorkshopTrainerAsync(trainerId, courseId);
         var after = await (await trainer.GetAsync(url)).ShouldBeAsync(HttpStatusCode.OK);
         var meAfter = after.GetProperty("items").EnumerateArray().Single(t => t.GetProperty("id").GetInt64() == trainerId);
         Assert.True(meAfter.GetProperty("eligible").GetBoolean());

@@ -1,4 +1,5 @@
 using BrewForge.Application.Abstractions;
+using BrewForge.Application.Training;
 using BrewForge.Application.Common;
 using BrewForge.Application.Recipes;
 using BrewForge.Domain.Common;
@@ -103,9 +104,13 @@ public sealed class CourseService(IBrewForgeDbContext db, CourseRenderer rendere
                 .Select(c => c.UserId).ToListAsync(cancellationToken)).ToHashSet()
             : [];
 
+        var teachingQualified = versionId is { } teachingVersion
+            ? await TrainerQualificationService.TeachingQualifiedAsync(db, teachingVersion, cancellationToken) : [];
         var items = page.Items.Select(t =>
         {
             var reason = branchId is not null && t.BranchId is { } own && own != branchId ? "belongs to another branch"
+                : versionId is not null && certified.Contains(t.Id) && !teachingQualified.Contains(t.Id)
+                    ? "not qualified to teach this SOP version"
                 : versionId is null || certified.Contains(t.Id) ? null
                 : $"not certified on recipe version {versionId}";
             return new TrainerOptionDto(t.Id, t.FullName, t.BranchId, reason is null, reason);

@@ -31,6 +31,13 @@ builder.Services.AddHttpContextAccessor();
 builder.Services.AddScoped<ICurrentUser, HttpContextCurrentUser>();
 builder.Services.AddApplication();
 builder.Services.AddInfrastructure(builder.Configuration);
+var pilotDemoTarget = new Npgsql.NpgsqlConnectionStringBuilder(builder.Configuration.GetConnectionString("BrewForge"));
+var pilotDemoAllowed = (builder.Environment.IsEnvironment("Testing") || builder.Environment.IsDevelopment())
+    && (pilotDemoTarget.Host is "localhost" or "127.0.0.1" or "::1")
+    && System.Text.RegularExpressions.Regex.IsMatch(pilotDemoTarget.Database ?? "", "^brewforge_test_[a-f0-9]{32}$");
+builder.Services.AddSingleton(new BrewForge.Application.Launch.PilotDemoPolicy(
+    pilotDemoAllowed && builder.Configuration.GetValue<bool>("PilotDemo:Enabled")));
+
 
 builder.Services.Configure<SchedulerOptions>(builder.Configuration.GetSection(SchedulerOptions.Section));
 builder.Services.AddSingleton<PilotEndScheduler>();

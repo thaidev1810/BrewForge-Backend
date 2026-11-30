@@ -11,8 +11,10 @@ namespace BrewForge.Api.Controllers;
 /// <summary>UC-21, UC-24 and UC-25 - API contract section 10.</summary>
 [ApiController]
 [Route("api/v1/pilots")]
-public sealed class PilotsController(PilotService pilots) : ControllerBase
+public sealed class PilotsController(PilotService pilots, PilotDemoPolicy demo) : ControllerBase
 {
+    [HttpGet("capabilities"), Authorize(Policy = Policies.RdManager)]
+    public PilotCapabilitiesDto Capabilities() => new(demo.Enabled, 10);
     [HttpGet, Authorize(Policy = Policies.RdManager)]
     public Task<PagedResult<PilotDto>> List([FromQuery] PageQuery paging, [FromQuery] string? state,
         [FromQuery] long? recipeVersionId, CancellationToken cancellationToken) =>

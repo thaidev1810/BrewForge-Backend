@@ -9,6 +9,24 @@ namespace BrewForge.Domain.Tests.Launch;
 /// <summary>UC-21, UC-24, UC-25 and the launch gate: BR-23, BR-26, BR-27, BR-28 and BR-36.</summary>
 public sealed class PilotTests
 {
+    [Theory]
+    [InlineData(-1, false)]
+    [InlineData(0, true)]
+    [InlineData(1, true)]
+    public void Demo_ends_at_the_exact_server_deadline_and_only_once(int ticks, bool due)
+    {
+        var pilot = Pilot();
+        pilot.ConfigureDemo(true);
+        Assert.Null(pilot.DemoEndsAt);
+        var now = new DateTimeOffset(2026, 11, 26, 9, 0, 0, TimeSpan.Zero);
+        pilot.StartDemo(now);
+        Assert.Equal(now, pilot.DemoStartedAt);
+        Assert.Equal(now.AddMinutes(10), pilot.DemoEndsAt);
+        Assert.False(pilot.EndIfDue(new DateOnly(2099, 1, 1)));
+        Assert.Equal(due, pilot.EndIfDue(now.AddMinutes(10).AddTicks(ticks)));
+        if (due) Assert.False(pilot.EndIfDue(now.AddHours(1)));
+        Assert.Throws<DomainException>(() => pilot.ConfigureDemo(false));
+    }
     private const long RecipeId = 12;
     private const long VersionId = 310;
     private const long Control = 8;

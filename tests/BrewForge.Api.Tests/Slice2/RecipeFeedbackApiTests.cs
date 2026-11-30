@@ -59,6 +59,25 @@ public sealed class RecipeFeedbackApiTests(BrewForgeApiFactory factory)
         });
     }
 
+    [Fact]
+    public async Task Composer_choices_expose_only_own_certified_versions_or_own_branch_live_drinks()
+    {
+        var drink = await factory.NewTaughtDrinkAsync();
+        using var own = await factory.ClientForAsync(TestUsers.Trainee);
+        var choices = await (await own.GetAsync(Feedback + "/choices")).ShouldBeAsync(HttpStatusCode.OK);
+        var selected = choices.EnumerateArray().Single(c => c.GetProperty("recipeVersionId").GetInt64() == drink.VersionId);
+        Assert.True(selected.GetProperty("staffCertified").GetBoolean());
+        Assert.True(selected.GetProperty("onSale").GetBoolean());
+        using var foreign = await factory.ClientForAsync(TraineeB02);
+        var other = await (await foreign.GetAsync(Feedback + "/choices")).ShouldBeAsync(HttpStatusCode.OK);
+        Assert.DoesNotContain(other.EnumerateArray(), c => c.GetProperty("recipeVersionId").GetInt64() == drink.VersionId);
+        using var manager = await factory.ClientForAsync(TestUsers.BranchManager);
+        var live = await (await manager.GetAsync(Feedback + "/choices")).ShouldBeAsync(HttpStatusCode.OK);
+        Assert.Contains(live.EnumerateArray(), c => c.GetProperty("recipeVersionId").GetInt64() == drink.VersionId && c.GetProperty("onSale").GetBoolean());
+        using var rd = await factory.ClientForAsync(TestUsers.RdSpecialist);
+        await (await rd.GetAsync(Feedback + "/choices")).ShouldBeErrorAsync(HttpStatusCode.Forbidden);
+    }
+
     // ---------------------------------------------------------------- staff
 
     [Fact]

@@ -25,7 +25,6 @@ public static class DependencyInjection
         services.Configure<SeedOptions>(configuration.GetSection(SeedOptions.Section));
 
         services.TryAddSingleton<TimeProvider>(new DatabasePrecisionTimeProvider(TimeProvider.System));
-
         services.AddDbContext<BrewForgeDbContext>((provider, options) =>
         {
             var connectionString = provider.GetRequiredService<IConfiguration>()

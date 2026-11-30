@@ -53,12 +53,32 @@ public sealed class BrewForgeDbContext(DbContextOptions<BrewForgeDbContext> opti
     public DbSet<TrainingRegulation> TrainingRegulations => Set<TrainingRegulation>();
     public DbSet<TrainingClass> TrainingClasses => Set<TrainingClass>();
     public DbSet<Enrollment> Enrollments => Set<Enrollment>();
+    public DbSet<WorkshopRequirement> WorkshopRequirements => Set<WorkshopRequirement>();
+    public DbSet<WorkshopEnrollmentRequirement> WorkshopEnrollmentRequirements => Set<WorkshopEnrollmentRequirement>();
+    public DbSet<WorkshopSession> WorkshopSessions => Set<WorkshopSession>();
+    public DbSet<WorkshopParticipant> WorkshopParticipants => Set<WorkshopParticipant>();
+    public DbSet<WorkshopTeachingScope> WorkshopTeachingScopes => Set<WorkshopTeachingScope>();
+    public DbSet<WorkshopUsage> WorkshopUsages => Set<WorkshopUsage>();
+    public DbSet<TrainerQualificationRound> TrainerQualificationRounds => Set<TrainerQualificationRound>();
+    public DbSet<TrainerQualificationCandidate> TrainerQualificationCandidates => Set<TrainerQualificationCandidate>();
+    public DbSet<TrainerExpertAssignment> TrainerExpertAssignments => Set<TrainerExpertAssignment>();
+    public DbSet<TrainerQualificationSession> TrainerQualificationSessions => Set<TrainerQualificationSession>();
+    public DbSet<TrainerQualificationAttendance> TrainerQualificationAttendances => Set<TrainerQualificationAttendance>();
+    public DbSet<TrainerQualificationEvaluation> TrainerQualificationEvaluations => Set<TrainerQualificationEvaluation>();
+    public DbSet<TrainerQualificationRecording> TrainerQualificationRecordings => Set<TrainerQualificationRecording>();
     public DbSet<Attendance> Attendances => Set<Attendance>();
     public DbSet<PracticalVideo> PracticalVideos => Set<PracticalVideo>();
     public DbSet<Certificate> Certificates => Set<Certificate>();
     public DbSet<BranchLaunchStatus> BranchLaunchStatuses => Set<BranchLaunchStatus>();
     public DbSet<SalesRecord> SalesRecords => Set<SalesRecord>();
     public DbSet<PosImportIdempotency> PosImportIdempotencies => Set<PosImportIdempotency>();
+    public DbSet<StockLot> StockLots => Set<StockLot>();
+    public DbSet<StockEntry> StockEntries => Set<StockEntry>();
+    public DbSet<SalesStockBasis> SalesStockBases => Set<SalesStockBasis>();
+    public DbSet<BranchAsset> BranchAssets => Set<BranchAsset>();
+    public DbSet<ServiceHold> ServiceHolds => Set<ServiceHold>();
+    public DbSet<StockTransfer> StockTransfers => Set<StockTransfer>();
+    public DbSet<StockCommand> StockCommands => Set<StockCommand>();
     public DbSet<StockReceipt> StockReceipts => Set<StockReceipt>();
     public DbSet<StockCount> StockCounts => Set<StockCount>();
     public DbSet<PilotProgram> PilotPrograms => Set<PilotProgram>();
@@ -75,6 +95,8 @@ public sealed class BrewForgeDbContext(DbContextOptions<BrewForgeDbContext> opti
     /// captured value, so it is evaluated for every query of every request.
     /// </summary>
     private long? BranchScope => currentUser.RestrictedToBranchId;
+    private long? CallerUserId => currentUser.UserId;
+    private bool CallerIsTrainer => currentUser.Role == RoleName.Trainer;
 
     public void Audit(string entityType, Func<long> entityId, string action, object? payload = null,
         long? actorUserId = null) =>
@@ -427,6 +449,19 @@ public sealed class BrewForgeDbContext(DbContextOptions<BrewForgeDbContext> opti
             sales.HasQueryFilter(s => BranchScope == null || s.BranchId == BranchScope);
         });
 
+        modelBuilder.Entity<WorkshopUsage>().Property(x => x.Quantity).HasPrecision(14, 3);
+        modelBuilder.Entity<WorkshopSession>().HasQueryFilter(x => BranchScope == null || x.BranchId == BranchScope || CallerIsTrainer && x.TrainerId == CallerUserId);
+        modelBuilder.Entity<StockLot>().Property(x => x.Quantity).HasPrecision(14, 3);
+        modelBuilder.Entity<StockEntry>().Property(x => x.Quantity).HasPrecision(14, 3);
+        modelBuilder.Entity<SalesStockBasis>().Property(x => x.PerCup).HasPrecision(14, 3);
+        modelBuilder.Entity<StockTransfer>().Property(x => x.Quantity).HasPrecision(14, 3);
+        modelBuilder.Entity<StockTransfer>().Property(x => x.Received).HasPrecision(14, 3);
+        modelBuilder.Entity<StockLot>().HasQueryFilter(x => BranchScope == null || x.BranchId == BranchScope);
+        modelBuilder.Entity<StockEntry>().HasQueryFilter(x => BranchScope == null || x.BranchId == BranchScope);
+        modelBuilder.Entity<BranchAsset>().HasQueryFilter(x => BranchScope == null || x.BranchId == BranchScope);
+        modelBuilder.Entity<ServiceHold>().HasQueryFilter(x => BranchScope == null || x.BranchId == BranchScope);
+        modelBuilder.Entity<StockTransfer>().HasQueryFilter(x => BranchScope == null || x.SourceBranchId == BranchScope || x.DestinationBranchId == BranchScope);
+        modelBuilder.Entity<StockCommand>().HasQueryFilter(x => BranchScope == null || x.BranchId == BranchScope);
         modelBuilder.Entity<StockReceipt>(receipt =>
         {
             receipt.Property(r => r.Quantity).HasPrecision(14, 3);

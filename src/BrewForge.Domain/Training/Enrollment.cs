@@ -519,6 +519,21 @@ public sealed class Enrollment
         return evaluation;
     }
 
+    /// <summary>Recording retained by an assigned qualification expert, including a teaching retake after certification.
+    /// The application must authorize the exact approved assignment before calling this method.</summary>
+    public PracticalVideo AddQualificationRecording(Course course, long expertId, string fileName,
+        string contentType, long sizeBytes, string sha256, string storageKey, DateTimeOffset now)
+    {
+        if (expertId == UserId) throw DomainException.Forbidden("BR-14", "An expert cannot record or assess themselves.");
+        EnsureCourseIsCurrent(course, ErrorCodes.SourceVersionSuperseded, "The qualification course is no longer current.");
+        if (State is not (EnrollmentState.Eligible or EnrollmentState.Passed) || !HasPassedQuiz || _modules.Any(m => !m.IsComplete))
+            throw DomainException.RuleViolation("QUALIFICATION_PREREQUISITE", "Complete the PRODUCT theory and quiz first.");
+        PracticalVideo.EnsureSize(sizeBytes);
+        var recording = new PracticalVideo(expertId, fileName, contentType, sizeBytes, sha256, storageKey, now);
+        _practicalVideos.Add(recording);
+        return recording;
+    }
+
     private void EnsurePracticalIsOpen(Course course)
     {
         EnsureCourseIsCurrent(course, ErrorCodes.SourceVersionSuperseded,

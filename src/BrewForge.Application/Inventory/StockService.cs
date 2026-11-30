@@ -24,7 +24,8 @@ public sealed record StockMovementDto(long Id, long BranchId, long IngredientId,
 /// </summary>
 public sealed record StockLossLineDto(long IngredientId, string IngredientCode, string Unit, decimal OpeningStock,
     decimal Received, decimal ClosingStock, decimal ActualUsed, decimal TheoreticalUsed, decimal Loss,
-    decimal? VariancePct, bool Flagged, DateOnly OpeningCountedOn, DateOnly ClosingCountedOn);
+    decimal? VariancePct, bool Flagged, DateOnly OpeningCountedOn, DateOnly ClosingCountedOn, decimal WorkshopUsed = 0, decimal DeclaredWaste = 0,
+    decimal TransferIn = 0, decimal TransferOut = 0);
 
 public sealed record StockLossReportDto(long BranchId, string? BranchCode, DateOnly From, DateOnly To,
     decimal VarianceThresholdPct, IReadOnlyList<StockLossLineDto> Lines);
@@ -44,7 +45,15 @@ public sealed class StockService(IBrewForgeDbContext db, ICurrentUser currentUse
         RecordAsync(request.IngredientId, request.Quantity, request.Unit, request.CountedOn, "countedOn",
             quantityMustBePositive: false, cancellationToken);
 
-    private async Task<StockMovementDto> RecordAsync(long? ingredientId, decimal? quantity, string? unit,
+    private Task<StockMovementDto> RecordAsync(long? ingredientId, decimal? quantity, string? unit,
+        DateOnly? date, string dateField, bool quantityMustBePositive, CancellationToken cancellationToken) =>
+        db.InTransactionAsync(async () =>
+        {
+            if (ingredientId is { } id) await db.AdvisoryLockAsync($"ingredient-unit:{id}", cancellationToken);
+            return await RecordLockedAsync(ingredientId, quantity, unit, date, dateField, quantityMustBePositive, cancellationToken);
+        }, cancellationToken);
+
+    private async Task<StockMovementDto> RecordLockedAsync(long? ingredientId, decimal? quantity, string? unit,
         DateOnly? date, string dateField, bool quantityMustBePositive, CancellationToken cancellationToken)
     {
         var branchId = OwnBranchOrThrow();
@@ -138,6 +147,8 @@ public sealed class StockService(IBrewForgeDbContext db, ICurrentUser currentUse
                             && r.ReceivedOn > earliest && r.ReceivedOn <= latest)
                 .Select(r => new { r.IngredientId, r.ReceivedOn, r.Quantity })
                 .ToListAsync(cancellationToken);
+            var movements = await db.StockEntries.AsNoTracking().Where(e => e.BranchId == scopedBranch && ingredientIds.Contains(e.IngredientId)
+                && e.BusinessDate > earliest && e.BusinessDate <= latest).ToListAsync(cancellationToken);
             var theoretical = await TheoreticalUseAsync(scopedBranch, earliest, latest, cancellationToken);
             var ingredients = await db.Ingredients.AsNoTracking().Where(i => ingredientIds.Contains(i.Id))
                 .ToDictionaryAsync(i => i.Id, cancellationToken);
@@ -150,11 +161,16 @@ public sealed class StockService(IBrewForgeDbContext db, ICurrentUser currentUse
                 var close = closing[id].Quantity;
                 var recv = receipts.Where(r => r.IngredientId == id && InWindow(r.ReceivedOn)).Sum(r => r.Quantity);
                 var expected = theoretical.Where(t => t.IngredientId == id && InWindow(t.TradingDate)).Sum(t => t.Quantity);
-                var actual = open + recv - close;
-                var loss = actual - expected;
+                var known = movements.Where(e => e.IngredientId == id && InWindow(e.BusinessDate)).ToList();
+                var workshop = -known.Where(e => e.Reason is "WORKSHOP_ACTUAL" or "WORKSHOP_REVERSAL" or "WORKSHOP_UNRECONCILED").Sum(e => e.Quantity);
+                var waste = -known.Where(e => e.Reason is "WASTE" or "EXPIRED_DISPOSAL").Sum(e => e.Quantity);
+                var transferIn = known.Where(e => e.Reason == "TRANSFER_IN").Sum(e => e.Quantity);
+                var transferOut = -known.Where(e => e.Reason == "TRANSFER_OUT").Sum(e => e.Quantity);
+                var actual = open + recv + transferIn - transferOut - close;
+                var loss = actual - expected - workshop - waste;
                 decimal? variancePct = expected > 0 ? Math.Round(loss / expected * 100m, 2) : null;
                 lines.Add(new StockLossLineDto(id, ingredient.IngredientCode, ingredient.Unit.Code(), open, recv, close,
-                    actual, expected, loss, variancePct, StockLossPolicy.IsFlagged(variancePct), window.Open, window.Close));
+                    actual, expected, loss, variancePct, StockLossPolicy.IsFlagged(variancePct), window.Open, window.Close, workshop, waste, transferIn, transferOut));
             }
         }
         lines = [.. lines.OrderByDescending(line => line.VariancePct ?? decimal.MinValue)];
@@ -186,10 +202,12 @@ public sealed class StockService(IBrewForgeDbContext db, ICurrentUser currentUse
         var sales = await db.SalesRecords.AsNoTracking()
             .Where(s => s.BranchId == branchId && s.RecipeVersionId != null
                         && s.TradingDate > from && s.TradingDate <= to)
-            .Select(s => new { VersionId = s.RecipeVersionId!.Value, s.TradingDate, s.CupsSold })
+            .Select(s => new { s.Id, VersionId = s.RecipeVersionId!.Value, s.TradingDate, s.CupsSold })
             .ToListAsync(cancellationToken);
         if (sales.Count == 0) return [];
 
+        var saleIds = sales.Select(s => s.Id).ToList();
+        var bases = await db.SalesStockBases.AsNoTracking().Where(b => saleIds.Contains(b.SalesRecordId)).ToListAsync(cancellationToken);
         var versionIds = sales.Select(s => s.VersionId).Distinct().ToList();
         var versions = await db.RecipeVersions.AsNoTracking().Include(v => v.Steps).ThenInclude(s => s.Ingredients)
             .Where(v => versionIds.Contains(v.Id)).ToListAsync(cancellationToken);
@@ -205,6 +223,12 @@ public sealed class StockService(IBrewForgeDbContext db, ICurrentUser currentUse
         var uses = new List<(long IngredientId, DateOnly TradingDate, decimal Quantity)>();
         foreach (var sale in sales)
         {
+            var captured = bases.Where(b => b.SalesRecordId == sale.Id).ToList();
+            if (captured.Count > 0)
+            {
+                uses.AddRange(captured.Select(b => (b.IngredientId, sale.TradingDate, b.PerCup * sale.CupsSold)));
+                continue;
+            }
             if (!useByVersion.TryGetValue(sale.VersionId, out var perIngredient)) continue;
             foreach (var (ingredientId, perCup) in perIngredient)
             {

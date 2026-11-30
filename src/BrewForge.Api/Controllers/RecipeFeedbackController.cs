@@ -17,6 +17,8 @@ namespace BrewForge.Api.Controllers;
 [Route("api/v1")]
 public sealed class RecipeFeedbackController(RecipeFeedbackService feedback) : ControllerBase
 {
+    [HttpGet("recipe-feedback/choices"), AuthorizeRoles(RoleName.Trainee, RoleName.Trainer, RoleName.BranchManager)]
+    public Task<IReadOnlyList<FeedbackChoiceDto>> Choices(CancellationToken cancellationToken) => feedback.ChoicesAsync(cancellationToken);
     /// <summary>
     /// <c>{ source, category, content, rating?, recipeVersionId?, recipeStepId? }</c>.
     /// STAFF: 409 FEEDBACK_REQUIRES_TRAINING unless the caller was certified

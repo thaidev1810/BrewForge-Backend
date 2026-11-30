@@ -62,7 +62,7 @@ public sealed class BranchTrainerApiTests(BrewForgeApiFactory factory)
         var ofChain = await factory.UserIdAsync(TestUsers.Trainer);
         foreach (var id in new[] { ofB01, ofB02, ofChain })
         {
-            await factory.CertifyAsync(id, atB01.CourseId, atB01.RecipeVersionId);
+            await factory.QualifyWorkshopTrainerAsync(id, atB01.CourseId);
         }
 
         // Offered for a class at B01: the trainer of B02 is not eligible, and says why.
@@ -74,7 +74,7 @@ public sealed class BranchTrainerApiTests(BrewForgeApiFactory factory)
         Assert.False(options[ofB02].GetProperty("eligible").GetBoolean());
         Assert.Equal("belongs to another branch", options[ofB02].GetProperty("reason").GetString());
 
-        // Without a branch, certification alone decides.
+        // Without a branch, exact SOP certification and teaching qualification decide.
         var anywhere = (await (await chainTrainer.GetAsync($"/api/v1/courses/{atB01.CourseId}/eligible-trainers?size=100"))
             .ShouldBeAsync(HttpStatusCode.OK)).GetProperty("items").EnumerateArray().Single(t => t.Id() == ofB02);
         Assert.True(anywhere.GetProperty("eligible").GetBoolean());

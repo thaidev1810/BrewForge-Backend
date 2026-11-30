@@ -20,7 +20,7 @@ public sealed record PilotCriterionRequest(CriterionType? Type, decimal? CupsPer
 /// The version is chosen when the pilot is created and does not change.
 /// </summary>
 public sealed record PilotRequest(long? RecipeVersionId, string? Name, DateOnly? StartDate, DateOnly? EndDate,
-    int? MinCertifiedStaff, IReadOnlyList<long>? BranchIds, IReadOnlyList<PilotCriterionRequest>? Criteria);
+    int? MinCertifiedStaff, IReadOnlyList<long>? BranchIds, IReadOnlyList<PilotCriterionRequest>? Criteria, bool? DemoTenMinutes = null);
 
 public sealed record DecisionRequest(LaunchDecisionType? Decision, string? Note);
 
@@ -36,7 +36,7 @@ public sealed record LaunchDecisionDto(LaunchDecisionType Decision, long Decided
 public sealed record PilotDto(long Id, long RecipeVersionId, long RecipeId, string RecipeCode, string RecipeName,
     int VersionNo, string Name, DateOnly StartDate, DateOnly EndDate, int MinCertifiedStaff, PilotState State,
     long CreatedBy, IReadOnlyList<PilotCriterion> Criteria, IReadOnlyList<PilotBranchDto> Branches,
-    LaunchDecisionDto? Decision);
+    LaunchDecisionDto? Decision, bool IsDemo, DateTimeOffset? DemoStartedAt, DateTimeOffset? DemoEndsAt, DateTimeOffset ServerNow);
 
 /// <summary>One pilot branch against the gate: certified staff counted now, against the threshold.</summary>
 public sealed record BranchReadinessDto(long BranchId, string? BranchCode, PilotBranchState ReadinessState,
@@ -48,7 +48,7 @@ public sealed record PilotReadinessDto(long PilotId, PilotState State, long Reci
 
 /// <summary>UC-21, UC-24 and UC-25: pilots, the launch gate, the evaluation and the rollout decision.</summary>
 public sealed class PilotService(IBrewForgeDbContext db, LaunchReadinessService readiness, LaunchHistory history,
-    ICurrentUser currentUser, TimeProvider clock)
+    ICurrentUser currentUser, TimeProvider clock, PilotDemoPolicy demo)
 {
     private static readonly SortMap<PilotProgram> Sorting = new SortMap<PilotProgram>("startDate,desc", p => p.Id)
         .Add("id", p => p.Id)
@@ -100,6 +100,8 @@ public sealed class PilotService(IBrewForgeDbContext db, LaunchReadinessService 
         var pilot = PilotProgram.Create(recipe, version, pilotsOfVersion, request.Name, request.StartDate!.Value,
             request.EndDate!.Value, criteria, request.MinCertifiedStaff ?? LaunchReadinessService.DefaultMinCertifiedStaff,
             request.BranchIds!.ToList(), currentUser.RequireUserId());
+        CheckDemo(request.DemoTenMinutes == true, criteria);
+        pilot.ConfigureDemo(request.DemoTenMinutes == true);
 
         db.PilotPrograms.Add(pilot);
         db.Audit(AuditEntities.PilotProgram, () => pilot.Id, AuditActions.Create, Summary(pilot));
@@ -108,7 +110,13 @@ public sealed class PilotService(IBrewForgeDbContext db, LaunchReadinessService 
     }
 
     /// <summary>409 BR-26 once the pilot is RUNNING: what it is measured against is fixed.</summary>
-    public async Task<PilotDto> UpdateAsync(long id, PilotRequest request, CancellationToken cancellationToken)
+    public Task<PilotDto> UpdateAsync(long id, PilotRequest request, CancellationToken cancellationToken) => db.InTransactionAsync(async () =>
+    {
+        await db.AdvisoryLockAsync($"pilot-operation:{id}", cancellationToken);
+        return await UpdateLockedAsync(id, request, cancellationToken);
+    }, cancellationToken);
+
+    private async Task<PilotDto> UpdateLockedAsync(long id, PilotRequest request, CancellationToken cancellationToken)
     {
         var pilot = await FindAsync(id, cancellationToken);
         // The state is judged first: a pilot that has started is not open to change, whatever the body says.
@@ -123,6 +131,8 @@ public sealed class PilotService(IBrewForgeDbContext db, LaunchReadinessService 
         var criteria = await CriteriaAsync(request, cancellationToken);
         await EnsureBranchesAsync(request.BranchIds!, cancellationToken);
         var recipeId = await RecipeIdOfAsync(pilot, cancellationToken);
+        CheckDemo(request.DemoTenMinutes ?? pilot.IsDemo, criteria);
+        pilot.ConfigureDemo(request.DemoTenMinutes ?? pilot.IsDemo);
 
         pilot.Update(recipeId, request.Name, request.StartDate!.Value, request.EndDate!.Value, criteria,
             request.MinCertifiedStaff ?? pilot.MinCertifiedStaff, request.BranchIds!.ToList());
@@ -136,12 +146,28 @@ public sealed class PilotService(IBrewForgeDbContext db, LaunchReadinessService 
     /// pilot branch that does not sell it: PREPARING until enough staff are
     /// certified, READY at once where they already are.
     /// </summary>
-    public async Task<PilotDto> StartAsync(long id, CancellationToken cancellationToken)
+    public Task<PilotDto> StartAsync(long id, CancellationToken cancellationToken) => db.InTransactionAsync(async () =>
+    {
+        await db.AdvisoryLockAsync($"pilot-operation:{id}", cancellationToken);
+        return await StartLockedAsync(id, cancellationToken);
+    }, cancellationToken);
+
+    private async Task<PilotDto> StartLockedAsync(long id, CancellationToken cancellationToken)
     {
         var pilot = await FindAsync(id, cancellationToken);
-        pilot.Start(Today);
-
         var recipeId = await RecipeIdOfAsync(pilot, cancellationToken);
+        if (pilot.IsDemo)
+        {
+            CheckDemo(true, pilot.Criteria());
+            var now = clock.GetUtcNow();
+            if (TradingCalendar.DateOf(now.AddMinutes(10)) != TradingCalendar.DateOf(now))
+                throw DomainException.RuleViolation("DEMO_DAY_BOUNDARY", "Start the demo after the business day changes; this demo evaluates one dedicated business day.");
+            var branches = pilot.Branches.Select(b => b.BranchId).ToList();
+            if (await db.SalesRecords.AnyAsync(s => branches.Contains(s.BranchId) && s.RecipeId == recipeId && s.TradingDate == Today && s.CupsSold != 0, cancellationToken))
+                throw DomainException.RuleViolation("DEMO_BASELINE", "Use a dedicated recipe/branch/day with zero sales before starting the demo.");
+            pilot.StartDemo(now);
+        }
+        else pilot.Start(Today);
         foreach (var branch in pilot.Branches)
         {
             await readiness.PlanAsync(branch.BranchId, recipeId, pilot.RecipeVersionId, pilot.MinCertifiedStaff,
@@ -239,7 +265,13 @@ public sealed class PilotService(IBrewForgeDbContext db, LaunchReadinessService 
     /// gate; DISCONTINUE withdraws it from the pilot branches; REVISE changes
     /// nothing at the branches and sends the recipe back for a new version.
     /// </summary>
-    public async Task<PilotDto> DecideAsync(long id, DecisionRequest request, CancellationToken cancellationToken)
+    public Task<PilotDto> DecideAsync(long id, DecisionRequest request, CancellationToken cancellationToken) => db.InTransactionAsync(async () =>
+    {
+        await db.AdvisoryLockAsync($"pilot-operation:{id}", cancellationToken);
+        return await DecideLockedAsync(id, request, cancellationToken);
+    }, cancellationToken);
+
+    private async Task<PilotDto> DecideLockedAsync(long id, DecisionRequest request, CancellationToken cancellationToken)
     {
         new FieldErrors().Check(request.Decision is not null, "decision", "is required: ROLLOUT, REVISE or DISCONTINUE")
             .MaxLength("note", request.Note, 500).ThrowIfAny();
@@ -290,21 +322,29 @@ public sealed class PilotService(IBrewForgeDbContext db, LaunchReadinessService 
     /// looks at pilots after that day, which is before anything can depend on
     /// it, so nothing waits for the scheduler's next run.
     /// </summary>
-    public async Task EndDueAsync(CancellationToken cancellationToken)
+    public Task EndDueAsync(CancellationToken cancellationToken) => db.InTransactionAsync(async () =>
+    {
+        await db.AdvisoryLockAsync("pilot-end-due", cancellationToken);
+        await EndDueLockedAsync(cancellationToken);
+        return true;
+    }, cancellationToken);
+
+    private async Task EndDueLockedAsync(CancellationToken cancellationToken)
     {
         var today = Today;
+        var now = clock.GetUtcNow();
         var due = await db.PilotPrograms.IgnoreQueryFilters()
-            .Where(p => p.State == PilotState.Running && p.EndDate < today).ToListAsync(cancellationToken);
+            .Where(p => p.State == PilotState.Running && (p.IsDemo ? p.DemoEndsAt <= now : p.EndDate < today)).ToListAsync(cancellationToken);
         if (due.Count == 0) return;
 
         // The R&D managers decide what follows a pilot, so they are told it is their turn.
         var managers = await LaunchNotices.HoldersOfAsync(db, RoleName.RdManager, cancellationToken);
-        foreach (var pilot in due.Where(pilot => pilot.EndIfDue(today)))
+        foreach (var pilot in due.Where(pilot => pilot.EndIfDue(now)))
         {
             db.Audit(AuditEntities.PilotProgram, () => pilot.Id, AuditActions.End,
-                new { pilot.EndDate, trigger = "end_date passed" });
+                new { pilot.EndDate, pilot.DemoEndsAt, pilot.IsDemo, trigger = "server deadline passed" });
             LaunchNotices.Tell(db, managers, "Pilot ended",
-                $"The pilot '{pilot.Name}' ended on {pilot.EndDate:yyyy-MM-dd}. Review its evaluation and record a decision.",
+                $"The pilot '{pilot.Name}' ended. Review its evaluation and record a decision.",
                 clock.GetUtcNow(), new { pilotId = pilot.Id });
         }
         await db.SaveChangesAsync(cancellationToken);
@@ -382,6 +422,14 @@ public sealed class PilotService(IBrewForgeDbContext db, LaunchReadinessService 
         return PilotEvaluator.Evaluate(pilot, Today, sales, control);
     }
 
+    private void CheckDemo(bool enabled, PilotCriteria criteria)
+    {
+        if (!enabled) return;
+        if (!demo.Enabled) throw DomainException.RuleViolation("DEMO_DISABLED", "Ten-minute pilot demos are disabled on this server.");
+        if (criteria.Criteria.Any(c => c.Type != CriterionType.Absolute))
+            throw DomainException.Validation("Demo uses ABSOLUTE daily totals on a dedicated recipe/branch/day; relative/retention cannot measure a ten-minute window from daily sales.");
+    }
+
     private async Task<PilotProgram> FindAsync(long id, CancellationToken cancellationToken)
     {
         await EndDueAsync(cancellationToken);
@@ -431,7 +479,7 @@ public sealed class PilotService(IBrewForgeDbContext db, LaunchReadinessService 
 
     private static object Summary(PilotProgram pilot) => new
     {
-        pilot.RecipeVersionId, pilot.Name, pilot.StartDate, pilot.EndDate, pilot.MinCertifiedStaff,
+        pilot.RecipeVersionId, pilot.Name, pilot.StartDate, pilot.EndDate, pilot.MinCertifiedStaff, pilot.IsDemo, pilot.DemoStartedAt, pilot.DemoEndsAt,
         state = pilot.State.Code(), branches = pilot.Branches.Select(b => b.BranchId),
         criteria = pilot.Criteria().Criteria,
     };
@@ -465,7 +513,7 @@ public sealed class PilotService(IBrewForgeDbContext db, LaunchReadinessService 
                     pilot.Decision is { } decision
                         ? new LaunchDecisionDto(decision.Decision, decision.DecidedBy, decision.DecidedAt,
                             JsonSerializer.Deserialize<JsonElement>(decision.EvaluatedJson))
-                        : null);
+                        : null, pilot.IsDemo, pilot.DemoStartedAt, pilot.DemoEndsAt, clock.GetUtcNow());
             }),
         ];
     }

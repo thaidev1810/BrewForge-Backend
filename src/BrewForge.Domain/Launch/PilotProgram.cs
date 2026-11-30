@@ -101,6 +101,33 @@ public sealed class PilotProgram
     public string Name { get; private set; } = null!;
     public DateOnly StartDate { get; private set; }
     public DateOnly EndDate { get; private set; }
+    public bool IsDemo { get; private set; }
+    public DateTimeOffset? DemoStartedAt { get; private set; }
+    public DateTimeOffset? DemoEndsAt { get; private set; }
+
+    public void ConfigureDemo(bool enabled)
+    {
+        EnsureEditable();
+        IsDemo = enabled;
+    }
+
+    public void StartDemo(DateTimeOffset now)
+    {
+        EnsureIs(PilotState.Draft, "started");
+        if (!IsDemo) throw new InvalidOperationException("Not a demo pilot.");
+        DemoStartedAt = now.ToUniversalTime();
+        DemoEndsAt = DemoStartedAt.Value.AddMinutes(10);
+        StartDate = EndDate = TradingCalendar.DateOf(now);
+        State = PilotState.Running;
+    }
+
+    public bool EndIfDue(DateTimeOffset now)
+    {
+        if (!IsDemo) return EndIfDue(TradingCalendar.DateOf(now));
+        if (State != PilotState.Running || DemoEndsAt is null || now < DemoEndsAt) return false;
+        State = PilotState.Ended;
+        return true;
+    }
     public string CriteriaJson { get; private set; } = null!;
     public int MinCertifiedStaff { get; private set; } = 2;
     public PilotState State { get; private set; } = PilotState.Draft;
@@ -174,6 +201,7 @@ public sealed class PilotProgram
     /// <summary>DRAFT to RUNNING. From here on the criteria are read-only (BR-26).</summary>
     public void Start(DateOnly today)
     {
+        if (IsDemo) throw new InvalidOperationException("Demo requires server UTC time.");
         EnsureIs(PilotState.Draft, "started");
         if (today > EndDate)
         {
@@ -187,7 +215,7 @@ public sealed class PilotProgram
     /// <summary>RUNNING to ENDED, by the calendar: the day after <c>end_date</c>. Returns whether it ended now.</summary>
     public bool EndIfDue(DateOnly today)
     {
-        if (State != PilotState.Running || today <= EndDate) return false;
+        if (IsDemo || State != PilotState.Running || today <= EndDate) return false;
         State = PilotState.Ended;
         return true;
     }
@@ -228,6 +256,15 @@ public sealed class PilotProgram
         if (launch.BranchId != branchId) throw new ArgumentException("Not the launch status of that branch.", nameof(launch));
 
         branch.Recompute(certifiedCount, MinCertifiedStaff);
+        // A later pilot can evaluate the version the branch already sells.
+        // Joining that pilot must not reopen the drink or rewrite launch history.
+        if (launch.IsLive && launch.RecipeVersionId == RecipeVersionId)
+        {
+            if (certifiedCount < MinCertifiedStaff)
+                throw DomainException.RuleViolation("BR-23", "The pilot requires enough currently certified staff before this branch can join sales.");
+            branch.MarkLive(now);
+            return null;
+        }
         var previousVersion = launch.OpenForSale(RecipeVersionId, MinCertifiedStaff, certifiedCount, now);
         branch.MarkLive(now);
         return previousVersion;

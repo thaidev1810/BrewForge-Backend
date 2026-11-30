@@ -7,7 +7,11 @@ namespace BrewForge.Domain.Notifications;
 /// </summary>
 public static class NotificationReference
 {
+    public const string PracticalRequest = "PRACTICAL_REQUEST";
     /// <summary>GET /enrollments/{id}</summary>
+    public const string WorkshopCourse = "WORKSHOP_COURSE";
+    public const string WorkshopSession = "WORKSHOP_SESSION";
+
     public const string Enrollment = "ENROLLMENT";
 
     /// <summary>GET /certificates/{id}</summary>
@@ -40,6 +44,8 @@ public static class NotificationReference
     /// </summary>
     public static readonly IReadOnlyList<(string ContextKey, string Type)> ByPriority =
     [
+        ("workshopCourseId", WorkshopCourse),
+        ("workshopSessionId", WorkshopSession),
         ("practicalScheduleId", PracticalSchedule),
         ("enrollmentId", Enrollment),
         ("certificateId", Certificate),

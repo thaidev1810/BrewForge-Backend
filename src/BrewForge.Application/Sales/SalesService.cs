@@ -101,7 +101,14 @@ public sealed class SalesService(IBrewForgeDbContext db, LaunchHistory launchHis
     }
 
     /// <summary>UC-22. 409 BR-24 if the branch was not live that day, 409 BR-25 if the day already has a record.</summary>
-    public async Task<SalesRecordDto> CreateAsync(SalesRecordRequest request, CancellationToken cancellationToken)
+    public Task<SalesRecordDto> CreateAsync(SalesRecordRequest request, CancellationToken cancellationToken) =>
+        db.InTransactionAsync(async () =>
+        {
+            await db.AdvisoryLockAsync("sales-ingestion", cancellationToken);
+            return await CreateCoreAsync(request, cancellationToken);
+        }, cancellationToken);
+
+    private async Task<SalesRecordDto> CreateCoreAsync(SalesRecordRequest request, CancellationToken cancellationToken)
     {
         new FieldErrors()
             .Check(request.BranchId is not null, "branchId", "is required")
@@ -140,7 +147,14 @@ public sealed class SalesService(IBrewForgeDbContext db, LaunchHistory launchHis
     }
 
     /// <summary>A correction of the count. Every correction is written to the audit log with the old figure.</summary>
-    public async Task<SalesRecordDto> CorrectAsync(long id, SalesCorrectionRequest request,
+    public Task<SalesRecordDto> CorrectAsync(long id, SalesCorrectionRequest request, CancellationToken cancellationToken) =>
+        db.InTransactionAsync(async () =>
+        {
+            await db.AdvisoryLockAsync("sales-ingestion", cancellationToken);
+            return await CorrectCoreAsync(id, request, cancellationToken);
+        }, cancellationToken);
+
+    private async Task<SalesRecordDto> CorrectCoreAsync(long id, SalesCorrectionRequest request,
         CancellationToken cancellationToken)
     {
         new FieldErrors().Check(request.CupsSold is not null, "cupsSold", "is required").ThrowIfAny();

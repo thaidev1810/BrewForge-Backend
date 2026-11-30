@@ -26,6 +26,7 @@ public sealed record RecipeFeedbackRequest(FeedbackSource? Source, FeedbackCateg
 public sealed record FeedbackReviewRequest(string? Note);
 
 public sealed record FeedbackAddressRequest(long? RecipeVersionId);
+public sealed record FeedbackChoiceDto(long RecipeId, string RecipeName, long RecipeVersionId, int VersionNo, bool StaffCertified, bool OnSale);
 
 public sealed record FeedbackVersionSummaryDto(long RecipeVersionId, int? VersionNo, int FromStaff, int FromCustomers,
     double? AverageRating);
@@ -40,6 +41,19 @@ public sealed record RecipeFeedbackSummaryDto(long RecipeId, int Total, int New,
 /// </summary>
 public sealed class RecipeFeedbackService(IBrewForgeDbContext db, ICurrentUser currentUser, TimeProvider clock)
 {
+    public async Task<IReadOnlyList<FeedbackChoiceDto>> ChoicesAsync(CancellationToken ct)
+    {
+        var id = currentUser.RequireUserId();
+        var trained = await db.Certificates.AsNoTracking().Where(c => c.UserId == id && c.RecipeVersionId != null)
+            .Join(db.RecipeVersions, c => c.RecipeVersionId, v => (long?)v.Id, (c, v) => v.Id).Distinct().ToListAsync(ct);
+        var onSale = currentUser.BranchId is { } branch ? await db.BranchLaunchStatuses.IgnoreQueryFilters().AsNoTracking()
+            .Where(l => l.BranchId == branch && l.Status == LaunchStatus.Live && l.RecipeVersionId != null)
+            .Select(l => l.RecipeVersionId!.Value).ToListAsync(ct) : [];
+        var all = trained.Concat(onSale).Distinct().ToList();
+        var rows = await db.RecipeVersions.AsNoTracking().Where(v => all.Contains(v.Id))
+            .Join(db.Recipes, v => v.RecipeId, r => r.Id, (v, r) => new { RecipeId = r.Id, r.Name, v.Id, v.VersionNo }).OrderBy(r => r.RecipeId).ThenBy(r => r.VersionNo).ToListAsync(ct);
+        return rows.Select(r => new FeedbackChoiceDto(r.RecipeId, r.Name, r.Id, r.VersionNo, trained.Contains(r.Id), onSale.Contains(r.Id))).ToList();
+    }
     private static readonly SortMap<RecipeFeedback> Sorting = new SortMap<RecipeFeedback>("createdAt,desc", f => f.Id)
         .Add("id", f => f.Id)
         .Add("createdAt", f => f.CreatedAt)

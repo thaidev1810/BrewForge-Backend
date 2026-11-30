@@ -53,7 +53,10 @@ public sealed class DatabaseInitializer(BrewForgeDbContext db, DataSeeder seeder
             }
             finally
             {
-                await ExecuteAsync($"SELECT pg_advisory_unlock({AdvisoryLockKey})");
+                // A transport failure already releases the session lock. Do not mask the original
+                // migration/connection failure with a second "Connection is not open" while unlocking.
+                if (connection.State == ConnectionState.Open)
+                    await ExecuteAsync($"SELECT pg_advisory_unlock({AdvisoryLockKey})");
             }
         }
         finally

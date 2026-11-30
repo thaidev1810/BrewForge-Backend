@@ -48,7 +48,14 @@ public sealed class PosImportService(IBrewForgeDbContext db, IPosFileReader read
 
     private sealed record Candidate(PosImportLine Line, long BranchId, string BranchCode, long RecipeId, string RecipeCode);
 
-    public async Task<PosImportResultDto> ImportAsync(Stream content, string fileName, string? idempotencyKey,
+    public Task<PosImportResultDto> ImportAsync(Stream content, string fileName, string? idempotencyKey,
+        CancellationToken cancellationToken) => db.InTransactionAsync(async () =>
+    {
+        await db.AdvisoryLockAsync("sales-ingestion", cancellationToken);
+        return await ImportCoreAsync(content, fileName, idempotencyKey, cancellationToken);
+    }, cancellationToken);
+
+    private async Task<PosImportResultDto> ImportCoreAsync(Stream content, string fileName, string? idempotencyKey,
         CancellationToken cancellationToken)
     {
         var userId = currentUser.RequireUserId();

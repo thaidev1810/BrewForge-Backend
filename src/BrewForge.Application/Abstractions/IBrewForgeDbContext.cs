@@ -54,6 +54,19 @@ public interface IBrewForgeDbContext
 
     /// <summary>The aggregate root. Module progress is reached through it.</summary>
     DbSet<Enrollment> Enrollments { get; }
+    DbSet<WorkshopRequirement> WorkshopRequirements { get; }
+    DbSet<WorkshopEnrollmentRequirement> WorkshopEnrollmentRequirements { get; }
+    DbSet<WorkshopSession> WorkshopSessions { get; }
+    DbSet<WorkshopParticipant> WorkshopParticipants { get; }
+    DbSet<WorkshopTeachingScope> WorkshopTeachingScopes { get; }
+    DbSet<WorkshopUsage> WorkshopUsages { get; }
+    DbSet<TrainerQualificationRound> TrainerQualificationRounds { get; }
+    DbSet<TrainerQualificationCandidate> TrainerQualificationCandidates { get; }
+    DbSet<TrainerExpertAssignment> TrainerExpertAssignments { get; }
+    DbSet<TrainerQualificationSession> TrainerQualificationSessions { get; }
+    DbSet<TrainerQualificationAttendance> TrainerQualificationAttendances { get; }
+    DbSet<TrainerQualificationEvaluation> TrainerQualificationEvaluations { get; }
+    DbSet<TrainerQualificationRecording> TrainerQualificationRecordings { get; }
     DbSet<Attendance> Attendances { get; }
     DbSet<PracticalVideo> PracticalVideos { get; }
     DbSet<Certificate> Certificates { get; }
@@ -64,6 +77,14 @@ public interface IBrewForgeDbContext
     DbSet<PosImportIdempotency> PosImportIdempotencies { get; }
 
     /// <summary>Ingredient received into a branch's store (UC: stock loss control).</summary>
+    DbSet<StockLot> StockLots { get; }
+    DbSet<StockEntry> StockEntries { get; }
+    DbSet<SalesStockBasis> SalesStockBases { get; }
+    DbSet<BranchAsset> BranchAssets { get; }
+    DbSet<ServiceHold> ServiceHolds { get; }
+    DbSet<StockTransfer> StockTransfers { get; }
+    DbSet<StockCommand> StockCommands { get; }
+
     DbSet<StockReceipt> StockReceipts { get; }
 
     /// <summary>A physical count of a branch's ingredient on hand, bracketing a loss-report period.</summary>

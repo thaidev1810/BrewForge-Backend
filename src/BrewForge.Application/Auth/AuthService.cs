@@ -10,6 +10,7 @@ namespace BrewForge.Application.Auth;
 public sealed record LoginRequest(string? Username, string? Password);
 
 public sealed record RefreshRequest(string? RefreshToken);
+public sealed record OwnAccountRequest(string? FullName, string? Email, string? CurrentPassword, string? NewPassword);
 
 public sealed record LoginResponse(string AccessToken, string RefreshToken, UserDto User);
 
@@ -26,6 +27,27 @@ public sealed class AuthService(IBrewForgeDbContext db, IPasswordHasher hasher, 
     // Verified against when the username is unknown, so that a wrong username
     // and a wrong password take about the same time to refuse.
     private readonly Lazy<string> _decoyHash = new(() => hasher.Hash("decoy-password-never-matches"));
+
+    public async Task<MeResponse> UpdateMeAsync(OwnAccountRequest request, CancellationToken ct)
+    {
+        var id = currentUser.RequireUserId();
+        return await db.InTransactionAsync(async () =>
+        {
+            await db.AdvisoryLockAsync($"user-account:{id}", ct);
+            var user = await db.Users.IgnoreQueryFilters().Include(u => u.Role).SingleAsync(u => u.Id == id, ct);
+            if (!hasher.Verify(request.CurrentPassword ?? "", user.PasswordHash))
+                throw DomainException.Validation("Current password is incorrect.", new ErrorDetail("currentPassword", "is incorrect"));
+            if (request.NewPassword is not null && request.NewPassword.Length is < UserService.MinPasswordLength or > UserService.MaxPasswordLength)
+                throw DomainException.Validation("The new password does not meet the password length policy.", new ErrorDetail("newPassword", $"must be between {UserService.MinPasswordLength} and {UserService.MaxPasswordLength} characters"));
+            if (await db.Users.IgnoreQueryFilters().AnyAsync(u => u.Id != id && u.Email == request.Email, ct))
+                throw DomainException.RuleViolation("UNIQUE", "This email is already in use.");
+            user.Update(request.Email!, request.FullName!, user.Role, user.BranchId);
+            if (request.NewPassword is not null) user.ChangePasswordHash(hasher.Hash(request.NewPassword));
+            db.Audit("User", () => id, "UPDATE_OWN_PROFILE", new { user.FullName, user.Email, passwordChanged = request.NewPassword is not null });
+            await db.SaveChangesAsync(ct);
+            return new MeResponse(user.Id, user.Username, user.Email, user.FullName, user.Role.RoleName, user.BranchId, user.Status, user.Role.Permissions);
+        }, ct);
+    }
 
     public async Task<LoginResponse> LoginAsync(LoginRequest request, CancellationToken cancellationToken)
     {

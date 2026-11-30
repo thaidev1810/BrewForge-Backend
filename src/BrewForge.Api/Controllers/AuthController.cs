@@ -28,4 +28,8 @@ public sealed class AuthController(AuthService auth) : ControllerBase
     /// <summary>The caller's user, role and permissions. Any authenticated role.</summary>
     [HttpGet("me")]
     public Task<MeResponse> Me(CancellationToken cancellationToken) => auth.MeAsync(cancellationToken);
+
+    [HttpPut("me")]
+    public Task<MeResponse> UpdateMe(OwnAccountRequest request, CancellationToken cancellationToken) =>
+        auth.UpdateMeAsync(request, cancellationToken);
 }

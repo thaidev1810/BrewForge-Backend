@@ -150,6 +150,7 @@ public sealed class AssessmentService(IBrewForgeDbContext db, CourseService cour
         long announcedLength, Stream content, CancellationToken cancellationToken)
     {
         var enrollment = await learning.FindAsync(enrollmentId, ownerOnly: false, cancellationToken);
+        await WorkshopGate.EnsureAsync(db, enrollment, cancellationToken);
         var course = await courses.FindAsync(enrollment.CourseId, cancellationToken);
         var uploaderId = currentUser.RequireUserId();
         var runsThePractical = await RunsThePracticalAsync(enrollment, uploaderId, cancellationToken);
@@ -241,6 +242,7 @@ public sealed class AssessmentService(IBrewForgeDbContext db, CourseService cour
         PracticalEvaluationRequest request, CancellationToken cancellationToken)
     {
         var enrollment = await learning.FindAsync(enrollmentId, ownerOnly: false, cancellationToken);
+        await WorkshopGate.EnsureAsync(db, enrollment, cancellationToken);
         var course = await courses.FindAsync(enrollment.CourseId, cancellationToken);
 
         var items = request.Items ?? throw DomainException.Validation("The evaluation has no items.",
@@ -298,7 +300,7 @@ public sealed class AssessmentService(IBrewForgeDbContext db, CourseService cour
     /// certificate if it now can (BR-21). Issuing recounts the certified
     /// staff of the trainee's branch for the launch gate.
     /// </summary>
-    private async Task<Certificate?> CertifyAsync(Enrollment enrollment, Course course,
+    internal async Task<Certificate?> CertifyAsync(Enrollment enrollment, Course course,
         CancellationToken cancellationToken)
     {
         var owned = await db.Certificates.Where(c => c.UserId == enrollment.UserId && c.CourseId == course.Id)

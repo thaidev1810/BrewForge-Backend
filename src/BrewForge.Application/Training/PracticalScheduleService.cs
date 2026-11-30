@@ -57,6 +57,7 @@ public sealed class PracticalScheduleService(IBrewForgeDbContext db, LearningSer
         CancellationToken cancellationToken)
     {
         var enrollment = await learning.FindAsync(enrollmentId, false, cancellationToken);
+        await WorkshopGate.EnsureAsync(db, enrollment, cancellationToken);
         var now = clock.GetUtcNow();
         var schedule = PracticalSchedule.Create(enrollment, currentUser.RequireUserId(), request.ScheduledAt,
             request.Location, request.Note, now);

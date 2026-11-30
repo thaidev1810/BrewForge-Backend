@@ -473,6 +473,8 @@ public sealed class TrainingApiTests(BrewForgeApiFactory factory)
 
         // The change is made by adding a regulation that takes effect later.
         var created = await (await manager.PostAsJsonAsync(Regulations, Stricter(Today.AddDays(1)))).ShouldBeAsync(HttpStatusCode.Created);
+        try
+        {
         Assert.Equal(0, created.GetProperty("maxRetakes").GetInt32());
         Assert.Equal(Today.AddDays(1).ToString("yyyy-MM-dd"), created.GetProperty("effectiveFrom").GetString());
 
@@ -484,6 +486,18 @@ public sealed class TrainingApiTests(BrewForgeApiFactory factory)
         Assert.Equal(80, after.GetProperty("minAttendancePct").GetInt32());
         Assert.Equal(Today.AddDays(14).ToString("yyyy-MM-dd"),
             (await factory.GetEnrollmentAsync(enrollmentId)).GetProperty("dueDate").GetString());
+        }
+        finally
+        {
+            // The collection shares a database. A future zero-retake rule must not
+            // become another test's active rule when a long run crosses midnight.
+            await factory.WithDbAsync(async db =>
+            {
+                var regulation = await db.TrainingRegulations.SingleAsync(r => r.Id == created.Id());
+                db.TrainingRegulations.Remove(regulation);
+                await db.SaveChangesAsync();
+            });
+        }
     }
 
     [Fact]

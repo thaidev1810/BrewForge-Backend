@@ -23,12 +23,12 @@ public static class ImpactScenario
     /// alone, so that an analysis triggered by either reaches this drink and
     /// nothing any other test built.
     /// </summary>
-    public static async Task<TaughtDrink> NewTaughtDrinkAsync(this BrewForgeApiFactory factory, int certifiedStaff = 2)
+    public static async Task<TaughtDrink> NewTaughtDrinkAsync(this BrewForgeApiFactory factory, int certifiedStaff = 2, decimal dose = 20m, string ingredientUnit = "g")
     {
         using var admin = await factory.ClientForAsync(TestUsers.Admin);
         var tag = Guid.NewGuid().ToString("N")[..8].ToUpperInvariant();
         var ingredient = await (await admin.PostAsJsonAsync("/api/v1/ingredients",
-                new { ingredientCode = $"ING-{tag}", name = $"Special leaf {tag}", unit = "g", shelfLifeHours = 24 }))
+                new { ingredientCode = $"ING-{tag}", name = $"Special leaf {tag}", unit = ingredientUnit, shelfLifeHours = 24 }))
             .ShouldBeAsync(HttpStatusCode.Created);
         var equipment = await (await admin.PostAsJsonAsync("/api/v1/equipment-classes", new
             {
@@ -41,7 +41,7 @@ public static class ImpactScenario
             steps = new[]
             {
                 RecipeScenario.Step(1, "Dose the special leaf", $"DOSER_{tag}", 30,
-                    [RecipeScenario.Use($"ING-{tag}", 20m, "g")], gate: "Level the dose with one tap"),
+                    [RecipeScenario.Use($"ING-{tag}", dose, ingredientUnit)], gate: "Level the dose with one tap"),
                 RecipeScenario.Step(2, "Add the water", seconds: 20, uses: [RecipeScenario.Use("ING-WATER", 200m, "ml")],
                     dependsOn: [1]),
             },

@@ -30,6 +30,9 @@ public static class DependencyInjection
         services.AddScoped<SettingsService>();
         services.AddScoped<QuestionBankService>();
         services.AddScoped<PracticalScheduleService>();
+        services.AddScoped<WorkshopService>();
+        services.AddScoped<TrainerQualificationService>();
+        services.AddScoped<LearningRequestService>();
         services.AddScoped<AssignmentService>();
         services.AddScoped<SkillService>();
         services.AddScoped<EvidenceService>();
@@ -64,6 +67,7 @@ public static class DependencyInjection
         services.AddScoped<SalesService>();
         services.AddScoped<PosImportService>();
         services.AddScoped<Inventory.StockService>();
+        services.AddScoped<Inventory.BranchInventoryService>();
         services.AddScoped<SalesAnalyticsService>();
         services.AddScoped<DashboardService>();
         return services;
