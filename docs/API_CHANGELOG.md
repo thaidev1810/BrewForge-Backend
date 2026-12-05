@@ -15,6 +15,36 @@ Lỗi nghiệp vụ trả về `409` với envelope chuẩn, trường `rule` ch
 
 ---
 
+## 2026-12-05 — UC-09 (WF-01): R&D Manager ghi lý do khi từ chối bước, R&D Specialist đọc được để sửa
+
+### ⚠️ Breaking (hành vi)
+
+- **`REJECT` phải có lý do.** Trong `POST /recipe-versions/{id}/review`, mỗi quyết định `"action": "REJECT"` phải có
+  `comment` (không rỗng, ≤ 500 ký tự). Thiếu → `400`, `details[].field = "decisions[i].comment"`, phiên bản giữ nguyên
+  `VALIDATED`. FE: màn duyệt công thức thêm ô "Lý do" bắt buộc khi chọn Từ chối một bước.
+
+### Mới
+
+- Body review nhận thêm `note` (nhận xét chung, tùy chọn, ≤ 1000 ký tự) và `comment` cho từng bước (tùy chọn với
+  `ACCEPT` / `EDIT`, ≤ 500 ký tự):
+  `{ "note": "...", "decisions": [ { "stepId": 901, "action": "REJECT", "comment": "Liều 25 g vượt chuẩn 18–20 g" } ] }`.
+  Kết quả trả thêm `reviewId`.
+- **`GET /recipe-versions/{id}/reviews`** (R&D Specialist, R&D Manager): mọi vòng duyệt của phiên bản, mới nhất trước:
+  `[{ id, recipeVersionId, reviewerId, reviewerName, outcome, note, reviewedAt,
+  steps: [{ stepOrder, stepText, action, comment }] }]`. `stepText` là nội dung bước **lúc được duyệt** (bước được
+  lưu theo số thứ tự, vì sửa nội dung sẽ tạo lại các bước). FE: ở màn chi tiết phiên bản `REJECTED`, hiện danh sách
+  bước bị từ chối kèm lý do.
+- **Thông báo cho người viết** khi phiên bản bị từ chối hoặc bị người duyệt sửa (`outcome` `REJECTED` / `EDITED`):
+  tiêu đề "Recipe R05 v3 was rejected", nội dung số bước cần xem lại; gắn với công thức (`recipeId`).
+
+### Thay đổi hành vi
+
+- Không đổi trạng thái hay luật duyệt / phát hành. Audit log của review có thêm `note` và `comment` từng bước.
+- Database: migration `029_recipe_review_comments.sql` thêm bảng `recipe_version_review` và `recipe_step_review`
+  (78 bảng, 182 khóa ngoại).
+
+---
+
 ## 2026-11-30 — G-13 (WF-04): quản lý chi nhánh xác nhận sẵn sàng, tạm ngưng bán, DISCONTINUE
 
 ### ⚠️ Breaking (hành vi)

@@ -428,7 +428,9 @@ public sealed class ReleaseTests(BrewForgeApiFactory factory)
 
         var result = await (await manager.PostAsJsonAsync($"{Versions}/{versionId}/review", new
             {
-                decisions = steps.Select((id, i) => new { stepId = id, action = i == 0 ? "REJECT" : "ACCEPT" }),
+                decisions = steps.Select((id, i) => i == 0
+                    ? new { stepId = id, action = "REJECT", comment = (string?)"The dose is above the standard." }
+                    : new { stepId = id, action = "ACCEPT", comment = (string?)null }),
             }))
             .ShouldBeAsync(HttpStatusCode.OK);
 
@@ -558,4 +560,83 @@ public sealed class ReleaseTests(BrewForgeApiFactory factory)
             Step(2, "Add the milk base", seconds: 20, uses: [Use("ING-MILKBASE", 100m, "ml")], dependsOn: [1]),
         },
     };
+
+    // ---------------------------------------------------------------- UC-09 review comments
+
+    private async Task<HttpResponseMessage> ReviewAsync(long versionId, Func<int, long, object> decide, string? note = null)
+    {
+        using var manager = await factory.ClientForAsync(TestUsers.RdManager);
+        var steps = (await factory.GetVersionAsync(versionId)).GetProperty("steps").EnumerateArray()
+            .Select(s => s.GetProperty("id").GetInt64()).ToList();
+        return await manager.PostAsJsonAsync($"{Versions}/{versionId}/review",
+            new { note, decisions = steps.Select((id, i) => decide(i, id)) });
+    }
+
+    [Fact]
+    public async Task A_rejected_step_must_say_why_and_nothing_changes_when_it_does_not()
+    {
+        var versionId = await ValidatedVersionAsync();
+
+        var envelope = await (await ReviewAsync(versionId,
+                (i, id) => new { stepId = id, action = i == 0 ? "REJECT" : "ACCEPT", comment = i == 0 ? "   " : null }))
+            .ShouldBeErrorAsync(HttpStatusCode.BadRequest);
+
+        Assert.Contains("decisions[0].comment", envelope.DetailFields());
+        Assert.Equal("VALIDATED", (await factory.GetVersionAsync(versionId)).GetProperty("state").GetString());
+        using var specialist = await factory.ClientForAsync(TestUsers.RdSpecialist);
+        var reviews = await (await specialist.GetAsync($"{Versions}/{versionId}/reviews")).ShouldBeAsync(HttpStatusCode.OK);
+        Assert.Equal(0, reviews.GetArrayLength());
+    }
+
+    [Fact]
+    public async Task The_author_reads_which_step_was_rejected_and_why_and_is_notified()
+    {
+        var versionId = await ValidatedVersionAsync();
+        var authorId = await factory.UserIdAsync(TestUsers.RdSpecialist);
+        var stepTwoText = (await factory.GetVersionAsync(versionId)).GetProperty("steps")[1].GetProperty("actionText").GetString();
+
+        var result = await (await ReviewAsync(versionId,
+                (i, id) => i == 1
+                    ? new { stepId = id, action = "REJECT", comment = (string?)"Dose 25 g is above the 18-20 g standard." }
+                    : new { stepId = id, action = "ACCEPT", comment = (string?)null },
+                note: "Close: fix the dose and resubmit."))
+            .ShouldBeAsync(HttpStatusCode.OK);
+        Assert.Equal("REJECTED", result.GetProperty("outcome").GetString());
+        Assert.True(result.GetProperty("reviewId").GetInt64() > 0);
+
+        using var specialist = await factory.ClientForAsync(TestUsers.RdSpecialist);
+        var reviews = await (await specialist.GetAsync($"{Versions}/{versionId}/reviews")).ShouldBeAsync(HttpStatusCode.OK);
+        var review = Assert.Single(reviews.EnumerateArray());
+        Assert.Equal("REJECTED", review.GetProperty("outcome").GetString());
+        Assert.Equal("Close: fix the dose and resubmit.", review.GetProperty("note").GetString());
+        var rejected = review.GetProperty("steps").EnumerateArray().Single(s => s.GetProperty("action").GetString() == "REJECT");
+        Assert.Equal(2, rejected.GetProperty("stepOrder").GetInt32());
+        Assert.Equal(stepTwoText, rejected.GetProperty("stepText").GetString());
+        Assert.Equal("Dose 25 g is above the 18-20 g standard.", rejected.GetProperty("comment").GetString());
+
+        var notices = await factory.WithDbAsync(db => db.Notifications
+            .Where(n => n.UserId == authorId && n.Subject.Contains("v") && n.Subject.Contains("was rejected"))
+            .Select(n => n.Message).ToListAsync());
+        Assert.Contains(notices, m => m.StartsWith("1 step(s) to look at"));
+    }
+
+    [Fact]
+    public async Task Every_review_round_stays_on_record_after_the_author_repairs_and_resubmits()
+    {
+        var versionId = await ValidatedVersionAsync();
+        await (await ReviewAsync(versionId,
+                (i, id) => new { stepId = id, action = i == 0 ? "REJECT" : "ACCEPT", comment = i == 0 ? "Say the cup size." : null }))
+            .ShouldBeAsync(HttpStatusCode.OK);
+
+        using var specialist = await factory.ClientForAsync(TestUsers.RdSpecialist);
+        await (await specialist.PutAsJsonAsync($"{Versions}/{versionId}", ValidContent())).ShouldBeAsync(HttpStatusCode.OK);
+        await (await specialist.PostAsync($"{Versions}/{versionId}/submit", null)).ShouldBeAsync(HttpStatusCode.OK);
+        await (await ReviewAsync(versionId, (_, id) => new { stepId = id, action = "ACCEPT" })).ShouldBeAsync(HttpStatusCode.OK);
+        await (await ReleaseAsync(versionId, OtherManager)).ShouldBeAsync(HttpStatusCode.OK);
+
+        var reviews = (await (await specialist.GetAsync($"{Versions}/{versionId}/reviews")).ShouldBeAsync(HttpStatusCode.OK))
+            .EnumerateArray().ToList();
+        Assert.Equal(["ACCEPTED", "REJECTED"], reviews.Select(r => r.GetProperty("outcome").GetString()));
+        Assert.Equal("Say the cup size.", reviews[1].GetProperty("steps")[0].GetProperty("comment").GetString());
+    }
 }

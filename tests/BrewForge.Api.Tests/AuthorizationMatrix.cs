@@ -157,6 +157,7 @@ public static class AuthorizationMatrix
         new("POST", "/recipe-versions/{id}/repair", Specialist),
         new("POST", "/recipe-versions/{id}/submit", Specialist),
         new("POST", "/recipe-versions/{id}/review", Manager),
+        new("GET", "/recipe-versions/{id}/reviews", [RoleName.RdSpecialist, RoleName.RdManager]),
         new("POST", "/recipe-versions/{id}/release", Manager),
         new("POST", "/recipe-versions/{id}/rollback", Manager),
         new("POST", "/recipes/import-existing", Specialist),

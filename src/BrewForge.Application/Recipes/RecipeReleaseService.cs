@@ -3,17 +3,26 @@ using BrewForge.Application.Abstractions;
 using BrewForge.Application.Common;
 using BrewForge.Application.Impact;
 using BrewForge.Application.Launch;
+using BrewForge.Application.Notifications;
 using BrewForge.Domain.Common;
 using BrewForge.Domain.Recipes;
 using Microsoft.EntityFrameworkCore;
 
 namespace BrewForge.Application.Recipes;
 
-public sealed record ReviewRequest(IReadOnlyList<StepDecisionRequest>? Decisions);
+/// <summary>The body of <c>POST /recipe-versions/{id}/review</c>: a decision on every step, and an optional overall note.</summary>
+public sealed record ReviewRequest(IReadOnlyList<StepDecisionRequest>? Decisions, string? Note = null);
 
-public sealed record StepDecisionRequest(long? StepId, ReviewAction? Action, string? EditedText);
+/// <summary>One step's decision. <c>comment</c> is required with REJECT: it tells the author what to fix.</summary>
+public sealed record StepDecisionRequest(long? StepId, ReviewAction? Action, string? EditedText, string? Comment = null);
 
-public sealed record ReviewResultDto(ReviewOutcome Outcome, RecipeVersionDto Version);
+public sealed record ReviewResultDto(ReviewOutcome Outcome, RecipeVersionDto Version, long ReviewId);
+
+/// <summary>One review round of a version, as the author reads it.</summary>
+public sealed record RecipeVersionReviewDto(long Id, long RecipeVersionId, long ReviewerId, string? ReviewerName,
+    ReviewOutcome Outcome, string? Note, DateTimeOffset ReviewedAt, IReadOnlyList<RecipeStepReviewDto> Steps);
+
+public sealed record RecipeStepReviewDto(int StepOrder, string StepText, ReviewAction Action, string? Comment);
 
 /// <summary>
 /// The released version, with what its release did to its predecessor.
@@ -50,19 +59,59 @@ public sealed class RecipeReleaseService(IBrewForgeDbContext db, RecipeService r
         errors.ThrowIfAny();
 
         var decisions = requested
-            .Select(d => new StepDecision(d.StepId!.Value, d.Action!.Value, d.EditedText))
+            .Select(d => new StepDecision(d.StepId!.Value, d.Action!.Value, d.EditedText, d.Comment))
             .ToList();
-        var outcome = version.Review(decisions, currentUser.RequireUserId());
+        // Taken before the review: an EDIT makes the reviewer the author of the version.
+        var authorId = version.CreatedBy;
+        var now = clock.GetUtcNow();
+        var review = RecipeVersionReview.Record(version, decisions, currentUser.RequireUserId(), request.Note, now);
+        var outcome = review.Outcome;
+        db.RecipeVersionReviews.Add(review);
 
         db.Audit(AuditEntities.RecipeVersion, () => version.Id, AuditActions.Review, new
         {
             version.VersionNo,
             outcome = outcome.Code(),
             state = version.State.Code(),
-            decisions = decisions.Select(d => new { d.StepId, action = d.Action.Code(), d.EditedText }),
+            note = review.Note,
+            decisions = decisions.Select(d => new { d.StepId, action = d.Action.Code(), d.EditedText, d.Comment }),
         });
+
+        // The author learns that the version came back, and how many steps to look at (UC-09).
+        if (outcome != ReviewOutcome.Accepted && authorId != review.ReviewerId)
+        {
+            var recipeCode = await db.Recipes.AsNoTracking().Where(r => r.Id == version.RecipeId)
+                .Select(r => r.RecipeCode).SingleAsync(cancellationToken);
+            var verb = outcome == ReviewOutcome.Rejected ? "was rejected" : "was edited by the reviewer";
+            db.Notify(authorId, $"Recipe {recipeCode} v{version.VersionNo} {verb}",
+                $"{review.StepsToRevisit} step(s) to look at. Open the review comments of the version to see what to fix.",
+                now, new { recipeId = version.RecipeId, recipeVersionId = version.Id });
+        }
+
         await db.SaveChangesAsync(cancellationToken);
-        return new ReviewResultDto(outcome, await db.ToDtoAsync(version, cancellationToken));
+        return new ReviewResultDto(outcome, await db.ToDtoAsync(version, cancellationToken), review.Id);
+    }
+
+    /// <summary>Every review round of a version, latest first, with the comment on each step.</summary>
+    public async Task<IReadOnlyList<RecipeVersionReviewDto>> ReviewsAsync(long versionId,
+        CancellationToken cancellationToken)
+    {
+        await db.FindVersionAsync(versionId, cancellationToken);
+        var reviews = await db.RecipeVersionReviews.AsNoTracking()
+            .Include(r => r.Steps)
+            .Where(r => r.RecipeVersionId == versionId)
+            .OrderByDescending(r => r.ReviewedAt).ThenByDescending(r => r.Id)
+            .ToListAsync(cancellationToken);
+        var reviewerIds = reviews.Select(r => r.ReviewerId).Distinct().ToList();
+        var names = await db.Users.AsNoTracking().IgnoreQueryFilters()
+            .Where(u => reviewerIds.Contains(u.Id))
+            .ToDictionaryAsync(u => u.Id, u => u.FullName, cancellationToken);
+
+        return reviews.Select(r => new RecipeVersionReviewDto(r.Id, r.RecipeVersionId, r.ReviewerId,
+                names.GetValueOrDefault(r.ReviewerId), r.Outcome, r.Note, r.ReviewedAt,
+                r.Steps.OrderBy(s => s.StepOrder)
+                    .Select(s => new RecipeStepReviewDto(s.StepOrder, s.StepText, s.Action, s.Comment)).ToList()))
+            .ToList();
     }
 
     /// <summary>

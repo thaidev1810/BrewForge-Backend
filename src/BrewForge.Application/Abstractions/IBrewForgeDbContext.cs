@@ -38,6 +38,7 @@ public interface IBrewForgeDbContext
     /// <summary>The aggregate root. Steps, dependencies and ingredients are reached through it.</summary>
     DbSet<RecipeVersion> RecipeVersions { get; }
     DbSet<ValidationResult> ValidationResults { get; }
+    DbSet<RecipeVersionReview> RecipeVersionReviews { get; }
     DbSet<AiDraftLog> AiDraftLogs { get; }
 
     /// <summary>What staff and customers said about a version of a drink, and what R&amp;D made of it.</summary>
