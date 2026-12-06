@@ -17,9 +17,8 @@ namespace BrewForge.Application.Training;
 public sealed record LearnerQuestionDto(long Id, long CourseModuleId, ModuleType ModuleType, string QuestionText,
     IReadOnlyList<QuizOption> Options);
 
-/// <summary><c>AttemptNo</c> is the attempt these questions are for: the answers of that attempt are marked against them.</summary>
 public sealed record LearnerQuizDto(long QuizId, string Title, int PassScore, int RetakesLeft,
-    IReadOnlyList<LearnerQuestionDto> Questions, int AttemptNo = 1);
+    IReadOnlyList<LearnerQuestionDto> Questions);
 
 public sealed record QuizAttemptRequest(IReadOnlyList<QuizAnswerRequest>? Answers);
 
@@ -52,27 +51,18 @@ public sealed record PracticalEvaluationDto(long Id, long EnrollmentId, long Eva
 
 // ---------------------------------------------------------------- certificates
 
-/// <summary>
-/// A certificate as it is shown. Nobody issues one by hand: <c>issuedBy</c> is always <c>SYSTEM</c>, and
-/// the person who decided it is the trainer who passed the practical (<c>assessedBy</c>), on the
-/// enrolment it was earned through.
-/// </summary>
 public sealed record CertificateDto(long Id, long UserId, string FullName, long? BranchId, long CourseId,
     string CourseTitle, long? RecipeVersionId, string? RecipeCode, string? RecipeName, int? VersionNo,
-    DateTimeOffset IssuedAt, CertificateStatus Status, long? SupersededBy, string IssuedBy, long? EnrollmentId,
-    long? AssessedById, string? AssessedByName);
+    DateTimeOffset IssuedAt, CertificateStatus Status, long? SupersededBy);
 
 /// <summary>
 /// UC-15 to UC-17. A certificate is never requested here: it is issued by
 /// the enrolment itself the moment the last of its three conditions is met.
 /// </summary>
 public sealed class AssessmentService(IBrewForgeDbContext db, CourseService courses, LearningService learning,
-    EnrollmentEvaluator evaluator, LaunchReadinessService readiness, LearningPathService learningPath,
-    IPracticalVideoStorage videos, ICurrentUser currentUser, TimeProvider clock)
+    EnrollmentEvaluator evaluator, LaunchReadinessService readiness, IPracticalVideoStorage videos,
+    ICurrentUser currentUser, TimeProvider clock)
 {
-    /// <summary>Who issues every certificate: the system, the moment the last condition is met (BR-21).</summary>
-    public const string IssuedBySystem = "SYSTEM";
-
     /// <summary>
     /// The quiz as the learner takes it. Behind the same gate as the attempt
     /// itself, so the questions cannot be read before the course is done.
@@ -87,10 +77,9 @@ public sealed class AssessmentService(IBrewForgeDbContext db, CourseService cour
         var moduleTypes = course.Modules.ToDictionary(m => m.Id, m => m.ModuleType);
         return new LearnerQuizDto(course.Quiz.Id, course.Quiz.Title, course.Quiz.PassScore, enrollment.RetakesLeft(rules),
         [
-            // The questions of the attempt to come, which are the ones its answers will be marked against.
-            .. course.Quiz.DrawFor(enrollment.Id, enrollment.NextAttemptNo).Select(q =>
+            .. course.Quiz.Questions.OrderBy(q => q.Id).Select(q =>
                 new LearnerQuestionDto(q.Id, q.CourseModuleId, moduleTypes[q.CourseModuleId], q.QuestionText, q.Options())),
-        ], enrollment.NextAttemptNo);
+        ]);
     }
 
     /// <summary>UC-15. 409 BR-32 if not eligible, 409 BR-33 if no retakes are left.</summary>
@@ -294,9 +283,7 @@ public sealed class AssessmentService(IBrewForgeDbContext db, CourseService cour
         var owned = await db.Certificates.Where(c => c.UserId == enrollment.UserId && c.CourseId == course.Id)
             .ToListAsync(cancellationToken);
 
-        var onEarlierVersions = await CertificatesOnEarlierVersionsAsync(enrollment.UserId, course, cancellationToken);
-
-        var certificate = enrollment.TryCertify(course, owned, clock.GetUtcNow(), onEarlierVersions);
+        var certificate = enrollment.TryCertify(course, owned, clock.GetUtcNow());
         if (certificate is null)
         {
             await db.SaveChangesAsync(cancellationToken);
@@ -307,43 +294,15 @@ public sealed class AssessmentService(IBrewForgeDbContext db, CourseService cour
         db.Audit(AuditEntities.Certificate, () => certificate.Id, AuditActions.IssueCertificate, new
         {
             certificate.UserId, certificate.CourseId, certificate.RecipeVersionId, enrollmentId = enrollment.Id,
-            superseded = owned.Concat(onEarlierVersions)
-                .Where(c => c.Status == CertificateStatus.Superseded && !ReferenceEquals(c, certificate)).Select(c => c.Id).Distinct(),
+            superseded = owned.Where(c => c.Status == CertificateStatus.Superseded && !ReferenceEquals(c, certificate)).Select(c => c.Id),
         });
         db.Notify(enrollment.UserId, "Certificate issued", $"You are now certified on '{course.Title}'.",
             clock.GetUtcNow());
         await db.SaveChangesAsync(cancellationToken);
 
         await readiness.RecomputeForCertificateAsync(certificate.UserId, certificate.RecipeVersionId, cancellationToken);
-        // Passing a course that others require opens the next stage of the holder's path.
-        if (await db.TrainingRegulations.AnyAsync(r => r.PrerequisiteType == course.CourseType, cancellationToken))
-        {
-            await learningPath.AssignOpenStagesAsync(certificate.UserId, cancellationToken);
-        }
         await db.SaveChangesAsync(cancellationToken);
         return certificate;
-
-    }
-
-    /// <summary>
-    /// The certificates the user holds, through any other course, on earlier
-    /// versions of the drink this course is bound to. One earned on this
-    /// version replaces them.
-    /// </summary>
-    private async Task<List<Certificate>> CertificatesOnEarlierVersionsAsync(long userId, Course course,
-        CancellationToken cancellationToken)
-    {
-        if (course.RecipeVersionId is not { } versionId) return [];
-        var version = await db.RecipeVersions.AsNoTracking().Where(v => v.Id == versionId)
-            .Select(v => new { v.RecipeId, v.VersionNo }).SingleAsync(cancellationToken);
-        var earlier = await db.RecipeVersions.AsNoTracking()
-            .Where(v => v.RecipeId == version.RecipeId && v.VersionNo < version.VersionNo)
-            .Select(v => v.Id).ToListAsync(cancellationToken);
-
-        return await db.Certificates
-            .Where(c => c.UserId == userId && c.CourseId != course.Id && c.RecipeVersionId != null
-                        && earlier.Contains(c.RecipeVersionId.Value) && c.Status != CertificateStatus.Superseded)
-            .ToListAsync(cancellationToken);
     }
 
     private async Task NotifyTrainingManagersAsync(Enrollment enrollment, Course course,
@@ -374,32 +333,14 @@ public sealed class AssessmentService(IBrewForgeDbContext db, CourseService cour
             .Join(db.Recipes, v => v.RecipeId, r => r.Id, (v, r) => new { v.Id, v.VersionNo, r.RecipeCode, r.Name })
             .ToDictionaryAsync(v => v.Id, cancellationToken);
 
-        // The practical passes of the holders on these courses: the latest one before a certificate was
-        // issued is the assessment that earned it. Read past the branch scope, as the holder's name is.
-        var holders = rows.Select(r => r.Certificate.UserId).Distinct().ToList();
-        var courseIds = rows.Select(r => r.Certificate.CourseId).Distinct().ToList();
-        var passes = await db.Enrollments.IgnoreQueryFilters().AsNoTracking()
-            .Where(e => holders.Contains(e.UserId) && courseIds.Contains(e.CourseId))
-            .SelectMany(e => e.PracticalEvaluations.Where(p => p.Passed),
-                (e, p) => new { EnrollmentId = e.Id, e.UserId, e.CourseId, p.EvaluatedBy, p.EvaluatedAt })
-            .ToListAsync(cancellationToken);
-        var assessorIds = passes.Select(p => p.EvaluatedBy).Distinct().ToList();
-        var assessors = await db.Users.IgnoreQueryFilters().AsNoTracking().Where(u => assessorIds.Contains(u.Id))
-            .ToDictionaryAsync(u => u.Id, u => u.FullName, cancellationToken);
-
         return
         [
             .. rows.Select(r =>
             {
-                var c = r.Certificate;
-                var version = c.RecipeVersionId is { } id ? versions.GetValueOrDefault(id) : null;
-                var pass = passes
-                    .Where(p => p.UserId == c.UserId && p.CourseId == c.CourseId && p.EvaluatedAt <= c.IssuedAt)
-                    .MaxBy(p => p.EvaluatedAt);
-                return new CertificateDto(c.Id, c.UserId, r.FullName, r.BranchId,
-                    c.CourseId, r.Title, c.RecipeVersionId, version?.RecipeCode, version?.Name,
-                    version?.VersionNo, c.IssuedAt, c.Status, c.SupersededBy, IssuedBySystem, pass?.EnrollmentId,
-                    pass?.EvaluatedBy, pass is null ? null : assessors.GetValueOrDefault(pass.EvaluatedBy));
+                var version = r.Certificate.RecipeVersionId is { } id ? versions.GetValueOrDefault(id) : null;
+                return new CertificateDto(r.Certificate.Id, r.Certificate.UserId, r.FullName, r.BranchId,
+                    r.Certificate.CourseId, r.Title, r.Certificate.RecipeVersionId, version?.RecipeCode, version?.Name,
+                    version?.VersionNo, r.Certificate.IssuedAt, r.Certificate.Status, r.Certificate.SupersededBy);
             }),
         ];
     }

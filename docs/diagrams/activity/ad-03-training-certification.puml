@@ -1,0 +1,44 @@
+@startuml ad-03-training-certification
+!include _act.iuml
+title AD-03 (WF-03) Train and certify a barista
+|#E3F1E6|Trainer|
+start
+:Assign course or open class\nfor branch trainees;
+|#FFFFFF|BrewForge|
+:Create enrollments (ASSIGNED),\nnotify trainees;
+|#FCEBDD|Trainee|
+:Study modules, attend sessions;
+|Trainer|
+:Record attendance;
+|BrewForge|
+if ([all modules done and attendance ≥ min]) then (yes)
+  :Enrollment ELIGIBLE;
+else (no)
+  :Gate stays closed;
+  end
+endif
+|Trainee|
+repeat
+  :Take quiz;
+  |BrewForge|
+  :Grade attempt;
+repeat while ([failed and retakes left]) is (yes)
+->no;
+if ([quiz passed]) then (no)
+  :Enrollment LOCKED;
+  end
+else (yes)
+endif
+|Trainer|
+:Schedule practical;
+:Observe, record video,\nmark checklist;
+|BrewForge|
+if ([practical passed]) then (yes)
+  :Enrollment PASSED,\nissue certificate on version;
+  :Recount certified staff at branch;
+  stop
+else (no)
+  :Keep enrollment open for\na new practical;
+  end
+endif
+@enduml

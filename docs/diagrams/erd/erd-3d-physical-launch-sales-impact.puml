@@ -1,0 +1,105 @@
+@startuml erd-3d-physical-launch-sales-impact
+!include ../_style.iuml
+skinparam class {
+  BackgroundColor<<ref>> #F2F2F2
+  BorderColor<<ref>> #9AA5B1
+  FontColor<<ref>> #6B7785
+}
+title ERD-3D Physical ERD — Pilot, launch, sales and change impact
+entity "pilot_program" as pilot_program {
+  * id : BIGINT <<PK>>
+  --
+  * recipe_version_id : BIGINT NOT NULL <<FK>>
+  * name : VARCHAR(120) NOT NULL
+  * start_date : DATE NOT NULL
+  * end_date : DATE NOT NULL
+  * criteria_json : JSONB NOT NULL
+  * min_certified_staff : INTEGER NOT NULL
+  * state : VARCHAR(16) NOT NULL
+  * created_by : BIGINT NOT NULL <<FK>>
+  ..
+  partial UNIQUE(recipe_version_id)
+}
+entity "pilot_branch" as pilot_branch {
+  * id : BIGINT <<PK>>
+  --
+  * pilot_program_id : BIGINT NOT NULL <<FK>>
+  * branch_id : BIGINT NOT NULL <<FK>>
+  * readiness_state : VARCHAR(12) NOT NULL
+    went_live_at : TIMESTAMPTZ
+  ..
+  UNIQUE(pilot_program_id, branch_id)
+}
+entity "launch_decision" as launch_decision {
+  * id : BIGINT <<PK>>
+  --
+  * pilot_program_id : BIGINT NOT NULL <<FK,UQ>>
+  * decision : VARCHAR(16) NOT NULL
+  * evaluated_json : JSONB NOT NULL
+  * decided_by : BIGINT NOT NULL <<FK>>
+  * decided_at : TIMESTAMPTZ NOT NULL
+}
+entity "branch_launch_status" as branch_launch_status {
+  * id : BIGINT <<PK>>
+  --
+  * branch_id : BIGINT NOT NULL <<FK>>
+  * recipe_id : BIGINT NOT NULL <<FK>>
+    recipe_version_id : BIGINT <<FK>>
+  * status : VARCHAR(16) NOT NULL
+  * min_certified_staff : INTEGER NOT NULL
+  * certified_count : INTEGER NOT NULL
+  * coverage_met : BOOLEAN NOT NULL
+    live_since : TIMESTAMPTZ
+  ..
+  UNIQUE(branch_id, recipe_id)
+}
+entity "sales_record" as sales_record {
+  * id : BIGINT <<PK>>
+  --
+  * branch_id : BIGINT NOT NULL <<FK>>
+  * recipe_id : BIGINT NOT NULL <<FK>>
+    recipe_version_id : BIGINT <<FK>>
+  * trading_date : DATE NOT NULL
+  * cups_sold : INTEGER NOT NULL
+  * source : VARCHAR(16) NOT NULL
+  * recorded_by : BIGINT NOT NULL <<FK>>
+  * recorded_at : TIMESTAMPTZ NOT NULL
+  ..
+  UNIQUE(branch_id, recipe_id, trading_date)
+}
+entity "change_impact" as change_impact {
+  * id : BIGINT <<PK>>
+  --
+  * analysis_run_id : UUID NOT NULL
+  * trigger_entity : VARCHAR(48) NOT NULL
+  * trigger_id : BIGINT NOT NULL
+  * affected_entity : VARCHAR(48) NOT NULL
+  * affected_id : BIGINT NOT NULL
+  * impact_type : VARCHAR(32) NOT NULL
+  * committed : BOOLEAN NOT NULL
+  * created_at : TIMESTAMPTZ NOT NULL
+}
+entity "branch" as branch <<ref>> {
+  * id : BIGINT <<PK>>
+}
+entity "recipe" as recipe <<ref>> {
+  * id : BIGINT <<PK>>
+}
+entity "recipe_version" as recipe_version <<ref>> {
+  * id : BIGINT <<PK>>
+}
+pilot_program |o--|| recipe_version
+pilot_branch }o--|| pilot_program
+pilot_branch }o--|| branch
+launch_decision |o--|| pilot_program
+branch_launch_status }o--|| branch
+branch_launch_status }o--|| recipe
+branch_launch_status }o--o| recipe_version
+sales_record }o--|| branch
+sales_record }o--|| recipe
+sales_record }o--o| recipe_version
+legend bottom left
+  * = mandatory (NOT NULL)   PK primary key   FK foreign key   UQ unique
+  Grey entities belong to another subject area and are shown only for their key.
+endlegend
+@enduml

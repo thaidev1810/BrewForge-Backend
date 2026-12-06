@@ -1,6 +1,7 @@
 using BrewForge.Api.Auth;
 using BrewForge.Application.Common;
 using BrewForge.Application.Recipes;
+using BrewForge.Domain.Identity;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
@@ -45,6 +46,18 @@ public sealed class RecipesController(RecipeService recipes) : ControllerBase
     [HttpGet("{id:long}"), Authorize(Policy = Policies.HeadOffice)]
     public Task<RecipeDto> Get(long id, CancellationToken cancellationToken) =>
         recipes.GetAsync(id, cancellationToken);
+
+    [HttpPut("{id:long}"), Authorize(Policy = Policies.RdSpecialist)]
+    public Task<RecipeDto> Update(long id, UpdateRecipeRequest request, CancellationToken cancellationToken) =>
+        recipes.UpdateAsync(id, request, cancellationToken);
+
+    [HttpPost("{id:long}/discontinue"), AuthorizeRoles(RoleName.RdManager, RoleName.RdSpecialist)]
+    public Task<RecipeDto> Discontinue(long id, CancellationToken cancellationToken) =>
+        recipes.DiscontinueAsync(id, cancellationToken);
+
+    [HttpPost("{id:long}/activate"), AuthorizeRoles(RoleName.RdManager, RoleName.RdSpecialist)]
+    public Task<RecipeDto> Activate(long id, CancellationToken cancellationToken) =>
+        recipes.ActivateAsync(id, cancellationToken);
 
     /// <summary>Version history (SCR-12): state, validation outcome, approver and release time.</summary>
     [HttpGet("{id:long}/versions"), Authorize(Policy = Policies.HeadOffice)]

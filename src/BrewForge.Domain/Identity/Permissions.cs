@@ -30,14 +30,6 @@ public static class Permissions
     public const string CertificatesRead = "certificates.read";
     public const string SalesRead = "sales.read";
     public const string SalesRecord = "sales.record";
-    public const string AssignmentsRead = "assignments.read";
-    public const string AssignmentsManage = "assignments.manage";
-    public const string SchedulesManageOwn = "schedules.manage-own";
-    public const string QuestionBankManage = "questionbank.manage";
-    public const string ProductsManage = "products.manage";
-    public const string SkillsRead = "skills.read";
-    public const string SettingsManage = "settings.manage";
-    public const string QualityAct = "quality.act";
     public const string PilotsRead = "pilots.read";
     public const string PilotsManage = "pilots.manage";
     public const string ImpactAnalyze = "impact.analyze";
@@ -53,41 +45,40 @@ public static class Permissions
         RoleName.Admin =>
         [
             UsersManage, BranchesRead, BranchesManage, CatalogRead, CatalogManage, RecipesRead,
-            RegulationsRead, AuditRead, SettingsManage,
+            RegulationsRead, AuditRead,
         ],
         RoleName.RdSpecialist =>
         [
-            BranchesRead, CatalogRead, RecipesRead, RecipesAuthor, RecipesValidate, ProductsManage,
+            BranchesRead, CatalogRead, RecipesRead, RecipesAuthor, RecipesValidate,
         ],
         RoleName.RdManager =>
         [
             BranchesRead, CatalogRead, RecipesRead, RecipesValidate, RecipesReview, RecipesRelease,
-            CoursesRead, CoursesApprove, SalesRead, PilotsRead, PilotsManage, ImpactAnalyze, DashboardTraining,
+            CoursesRead, SalesRead, PilotsRead, PilotsManage, ImpactAnalyze, DashboardTraining,
             DashboardBranch, DashboardCourse, AuditRead, ReportsCompliance,
         ],
         RoleName.Trainer =>
         [
             BranchesRead, CatalogRead, RecipesRead, CoursesRead, CoursesAuthor, ClassesManage,
             AttendanceRecord, PracticalEvaluate, CertificatesRead, DashboardTraining,
-            AssignmentsRead, AssignmentsManage, SchedulesManageOwn, QuestionBankManage, SkillsRead, LearningOwn,
         ],
         RoleName.Trainee =>
         [
-            BranchesRead, LearningOwn, SkillsRead,
+            BranchesRead, LearningOwn,
         ],
         RoleName.QualityAuditor =>
         [
             BranchesRead, CatalogRead, RecipesRead, CertificatesRead, SalesRead, DashboardTraining,
-            DashboardBranch, AuditRead, ReportsCompliance, QualityAct,
+            DashboardBranch, AuditRead, ReportsCompliance,
         ],
         RoleName.BranchManager =>
         [
-            BranchesRead, SalesRead, SalesRecord, PilotsRead, DashboardTraining, DashboardBranch, AssignmentsRead,
+            BranchesRead, SalesRead, SalesRecord, PilotsRead, DashboardTraining, DashboardBranch,
         ],
         RoleName.TrainingManager =>
         [
-            BranchesRead, CatalogRead, RecipesRead, CoursesRead, RegulationsRead,
-            RegulationsManage, SalesRead, DashboardCourse, AssignmentsRead, AssignmentsManage,
+            BranchesRead, CatalogRead, RecipesRead, CoursesRead, CoursesApprove, RegulationsRead,
+            RegulationsManage, SalesRead, DashboardCourse,
         ],
         _ => [],
     };

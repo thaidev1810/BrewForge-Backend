@@ -10,22 +10,19 @@ public sealed class StorageOptions
 
     /// <summary>The folder the recordings of practicals are kept in. A relative path starts at the working directory.</summary>
     public string PracticalVideoRoot { get; set; } = "storage/practical-videos";
-
-    /// <summary>The folder the pictures of lessons are kept in. A relative path starts at the working directory.</summary>
-    public string LessonMediaRoot { get; set; } = "storage/lesson-media";
 }
 
 /// <summary>
-/// Keeps files on the disk of the server under one root, each under a key
-/// the store chooses itself: nothing a client sent is ever part of a path.
+/// Keeps the recordings on the disk of the server, one file per recording
+/// under a key the storage chooses itself: nothing a client sent is ever
+/// part of a path.
 /// </summary>
-internal sealed class LocalFileStore(string root)
+public sealed class LocalPracticalVideoStorage(IOptions<StorageOptions> options) : IPracticalVideoStorage
 {
-    private readonly string _root = Path.GetFullPath(root);
+    private readonly string _root = Path.GetFullPath(options.Value.PracticalVideoRoot);
 
-    /// <summary>Null, and nothing kept, as soon as the content turns out to be longer than <paramref name="maxBytes"/>.</summary>
-    public async Task<(string Key, long SizeBytes, string Sha256)?> SaveAsync(Stream content, string extension,
-        long maxBytes, CancellationToken cancellationToken)
+    public async Task<StoredVideo?> SaveAsync(Stream content, string extension, long maxBytes,
+        CancellationToken cancellationToken)
     {
         var key = $"{DateTime.UtcNow:yyyy/MM}/{Guid.NewGuid():N}{extension}";
         var path = PathOf(key);
@@ -65,18 +62,40 @@ internal sealed class LocalFileStore(string root)
             File.Delete(path);
             return null;
         }
-        return (key, size, Convert.ToHexStringLower(hash.GetHashAndReset()));
+        return new StoredVideo(key, size, Convert.ToHexStringLower(hash.GetHashAndReset()));
     }
+
+    // Minimal valid ISO-BMFF / MP4 header stub used when a seeded demo recording key does not yet exist on disk.
+    private static readonly byte[] SeedDemoMp4Bytes =
+    [
+        0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x6D, 0x70, 0x34, 0x32,
+        0x00, 0x00, 0x00, 0x00, 0x6D, 0x70, 0x34, 0x32, 0x69, 0x73, 0x6F, 0x6D,
+        0x00, 0x00, 0x00, 0x08, 0x6D, 0x6F, 0x6F, 0x76
+    ];
 
     public Stream? OpenRead(string key)
     {
         var path = PathOf(key);
-        return File.Exists(path)
-            ? new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, bufferSize: 81920, useAsync: true)
-            : null;
+        if (File.Exists(path))
+        {
+            return new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, bufferSize: 81920, useAsync: true);
+        }
+
+        if (key.StartsWith("seed/", StringComparison.Ordinal))
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllBytes(path, SeedDemoMp4Bytes);
+            return new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, bufferSize: 81920, useAsync: true);
+        }
+
+        return null;
     }
 
-    public void Delete(string key) => File.Delete(PathOf(key));
+    public Task DeleteAsync(string key, CancellationToken cancellationToken)
+    {
+        File.Delete(PathOf(key));
+        return Task.CompletedTask;
+    }
 
     private string PathOf(string key)
     {
@@ -84,48 +103,8 @@ internal sealed class LocalFileStore(string root)
         // Keys are made here, but a key read back from the database is still not allowed to leave the root.
         if (!path.StartsWith(_root + Path.DirectorySeparatorChar, StringComparison.Ordinal))
         {
-            throw new InvalidOperationException("The storage key does not name a file of this storage.");
+            throw new InvalidOperationException("The storage key does not name a file of the video storage.");
         }
         return path;
-    }
-}
-
-/// <summary>The recordings of practicals, on the disk of the server.</summary>
-public sealed class LocalPracticalVideoStorage(IOptions<StorageOptions> options) : IPracticalVideoStorage
-{
-    private readonly LocalFileStore _store = new(options.Value.PracticalVideoRoot);
-
-    public async Task<StoredVideo?> SaveAsync(Stream content, string extension, long maxBytes,
-        CancellationToken cancellationToken) =>
-        await _store.SaveAsync(content, extension, maxBytes, cancellationToken) is { } stored
-            ? new StoredVideo(stored.Key, stored.SizeBytes, stored.Sha256)
-            : null;
-
-    public Stream? OpenRead(string key) => _store.OpenRead(key);
-
-    public Task DeleteAsync(string key, CancellationToken cancellationToken)
-    {
-        _store.Delete(key);
-        return Task.CompletedTask;
-    }
-}
-
-/// <summary>The pictures of lessons, on the disk of the server.</summary>
-public sealed class LocalLessonMediaStorage(IOptions<StorageOptions> options) : ILessonMediaStorage
-{
-    private readonly LocalFileStore _store = new(options.Value.LessonMediaRoot);
-
-    public async Task<StoredFile?> SaveAsync(Stream content, string extension, long maxBytes,
-        CancellationToken cancellationToken) =>
-        await _store.SaveAsync(content, extension, maxBytes, cancellationToken) is { } stored
-            ? new StoredFile(stored.Key, stored.SizeBytes, stored.Sha256)
-            : null;
-
-    public Stream? OpenRead(string key) => _store.OpenRead(key);
-
-    public Task DeleteAsync(string key, CancellationToken cancellationToken)
-    {
-        _store.Delete(key);
-        return Task.CompletedTask;
     }
 }

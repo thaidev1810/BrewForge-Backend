@@ -1,0 +1,471 @@
+{
+  "modelName": "BrewForge-FinOpt-v2.1",
+  "trainedAt": "2026-11-17T03:15:09.113878+00:00",
+  "trainingDatasetRows": 3240,
+  "trainSamples": 2580,
+  "testSamples": 660,
+  "algorithm": "Multi-Head Regularized Ridge Regression + Elasticity Optimizer",
+  "catalog": {
+    "currency": "VND",
+    "packagingCostPerCupVnd": 1850.0,
+    "laborCostPerActiveSecondVnd": 22.0,
+    "equipmentUtilityPerCupVnd": 650.0,
+    "ingredients": {
+      "ING-OOLONG": {
+        "name": "Oolong tea leaf",
+        "unit": "g",
+        "unitCostVnd": 360.0,
+        "shelfLifeHours": 8,
+        "spoilageRisk": "MEDIUM"
+      },
+      "ING-BLACKTEA": {
+        "name": "Assam black tea leaf",
+        "unit": "g",
+        "unitCostVnd": 280.0,
+        "shelfLifeHours": 8,
+        "spoilageRisk": "MEDIUM"
+      },
+      "ING-JASMINE": {
+        "name": "Jasmine green tea leaf",
+        "unit": "g",
+        "unitCostVnd": 310.0,
+        "shelfLifeHours": 6,
+        "spoilageRisk": "MEDIUM"
+      },
+      "ING-MATCHA": {
+        "name": "Matcha powder",
+        "unit": "g",
+        "unitCostVnd": 1450.0,
+        "shelfLifeHours": 4,
+        "spoilageRisk": "HIGH"
+      },
+      "ING-ESPBEAN": {
+        "name": "Espresso blend coffee bean",
+        "unit": "g",
+        "unitCostVnd": 420.0,
+        "shelfLifeHours": 72,
+        "spoilageRisk": "LOW"
+      },
+      "ING-PHIN": {
+        "name": "Robusta ground coffee for phin",
+        "unit": "g",
+        "unitCostVnd": 290.0,
+        "shelfLifeHours": 24,
+        "spoilageRisk": "LOW"
+      },
+      "ING-WATER": {
+        "name": "Filtered water",
+        "unit": "ml",
+        "unitCostVnd": 1.2,
+        "shelfLifeHours": 24,
+        "spoilageRisk": "LOW"
+      },
+      "ING-MILK": {
+        "name": "Fresh milk",
+        "unit": "ml",
+        "unitCostVnd": 36.0,
+        "shelfLifeHours": 4,
+        "spoilageRisk": "HIGH"
+      },
+      "ING-MILKBASE": {
+        "name": "Milk tea base",
+        "unit": "ml",
+        "unitCostVnd": 42.0,
+        "shelfLifeHours": 8,
+        "spoilageRisk": "MEDIUM"
+      },
+      "ING-CONDENSED": {
+        "name": "Sweetened condensed milk",
+        "unit": "ml",
+        "unitCostVnd": 58.0,
+        "shelfLifeHours": 48,
+        "spoilageRisk": "LOW"
+      },
+      "ING-CREAM": {
+        "name": "Whipping cream",
+        "unit": "ml",
+        "unitCostVnd": 88.0,
+        "shelfLifeHours": 4,
+        "spoilageRisk": "HIGH"
+      },
+      "ING-SYRUP": {
+        "name": "Cane sugar syrup",
+        "unit": "ml",
+        "unitCostVnd": 24.0,
+        "shelfLifeHours": 72,
+        "spoilageRisk": "LOW"
+      },
+      "ING-TAPIOCA": {
+        "name": "Cooked tapioca pearl",
+        "unit": "g",
+        "unitCostVnd": 52.0,
+        "shelfLifeHours": 4,
+        "spoilageRisk": "HIGH"
+      },
+      "ING-ICE": {
+        "name": "Ice cube",
+        "unit": "g",
+        "unitCostVnd": 2.5,
+        "shelfLifeHours": 2,
+        "spoilageRisk": "HIGH"
+      },
+      "ING-PEACH": {
+        "name": "Canned peach slice",
+        "unit": "pcs",
+        "unitCostVnd": 2150.0,
+        "shelfLifeHours": 24,
+        "spoilageRisk": "LOW"
+      },
+      "ING-LEMONGRASS": {
+        "name": "Lemongrass stalk",
+        "unit": "pcs",
+        "unitCostVnd": 1100.0,
+        "shelfLifeHours": 12,
+        "spoilageRisk": "MEDIUM"
+      }
+    },
+    "branches": {
+      "B01": {
+        "name": "BrewForge Nguyễn Huệ",
+        "trafficMultiplier": 1.38,
+        "dailyFixedOverheadVnd": 6800000.0,
+        "certifiedStaffRatio": 0.92,
+        "avgBatchPrepPerDay": 4
+      },
+      "B02": {
+        "name": "BrewForge Thảo Điền",
+        "trafficMultiplier": 1.12,
+        "dailyFixedOverheadVnd": 4900000.0,
+        "certifiedStaffRatio": 0.85,
+        "avgBatchPrepPerDay": 3
+      },
+      "B03": {
+        "name": "BrewForge Phú Mỹ Hưng",
+        "trafficMultiplier": 0.88,
+        "dailyFixedOverheadVnd": 4200000.0,
+        "certifiedStaffRatio": 0.72,
+        "avgBatchPrepPerDay": 2
+      }
+    },
+    "recipeBaselinePrices": {
+      "R01": 55000.0,
+      "R02": 52000.0,
+      "R03": 49000.0,
+      "R04": 59000.0,
+      "R05": 39000.0,
+      "R06": 54000.0,
+      "R07": 42000.0,
+      "R08": 45000.0,
+      "R09": 58000.0,
+      "R10": 64000.0
+    }
+  },
+  "models": {
+    "demandPredictor": {
+      "featureNames": [
+        "branch_traffic_idx",
+        "recipe_base_demand",
+        "is_weekend",
+        "ambient_temp_c",
+        "price_thousand_vnd",
+        "certified_staff_ratio",
+        "day_index"
+      ],
+      "bias": -115.746802,
+      "weights": {
+        "branch_traffic_idx": 52.012276,
+        "recipe_base_demand": 1.344425,
+        "is_weekend": 14.694993,
+        "ambient_temp_c": 0.872059,
+        "price_thousand_vnd": 0.057462,
+        "certified_staff_ratio": 22.321639,
+        "day_index": 0.076846
+      },
+      "standardizedMeans": {
+        "branch_traffic_idx": 1.126667,
+        "recipe_base_demand": 49.2,
+        "is_weekend": 0.302326,
+        "ambient_temp_c": 30.184535,
+        "price_thousand_vnd": 51.7,
+        "certified_staff_ratio": 0.829817,
+        "day_index": 42.5
+      },
+      "standardizedStds": {
+        "branch_traffic_idx": 0.204218,
+        "recipe_base_demand": 12.822782,
+        "is_weekend": 0.459355,
+        "ambient_temp_c": 1.789042,
+        "price_thousand_vnd": 7.538702,
+        "certified_staff_ratio": 0.085997,
+        "day_index": 24.829196
+      },
+      "standardizedSlopes": {
+        "branch_traffic_idx": 10.621851,
+        "recipe_base_demand": 17.239274,
+        "is_weekend": 6.750212,
+        "ambient_temp_c": 1.560149,
+        "price_thousand_vnd": 0.433189,
+        "certified_staff_ratio": 1.919591,
+        "day_index": 1.908029
+      },
+      "featureImportance": {
+        "recipe_base_demand": 0.4264,
+        "branch_traffic_idx": 0.2627,
+        "is_weekend": 0.167,
+        "certified_staff_ratio": 0.0475,
+        "day_index": 0.0472,
+        "ambient_temp_c": 0.0386,
+        "price_thousand_vnd": 0.0107
+      },
+      "trainMetrics": {
+        "r2": 0.9177,
+        "mae": 5.1401,
+        "rmse": 6.6598,
+        "mapePct": 8.75
+      },
+      "testMetrics": {
+        "r2": 0.909,
+        "mae": 5.617,
+        "rmse": 7.4726,
+        "mapePct": 8.46
+      }
+    },
+    "spoilageWastePredictor": {
+      "featureNames": [
+        "inv_shelf_life",
+        "batch_prep_count",
+        "certified_staff_ratio",
+        "ambient_temp_c"
+      ],
+      "bias": 2.796453,
+      "weights": {
+        "inv_shelf_life": 6.372275,
+        "batch_prep_count": -0.271512,
+        "certified_staff_ratio": -1.437632,
+        "ambient_temp_c": -0.001013
+      },
+      "standardizedMeans": {
+        "inv_shelf_life": 0.170833,
+        "batch_prep_count": 3.0,
+        "certified_staff_ratio": 0.829817,
+        "ambient_temp_c": 30.184535
+      },
+      "standardizedStds": {
+        "inv_shelf_life": 0.086318,
+        "batch_prep_count": 0.816655,
+        "certified_staff_ratio": 0.085997,
+        "ambient_temp_c": 1.789042
+      },
+      "standardizedSlopes": {
+        "inv_shelf_life": 0.550042,
+        "batch_prep_count": -0.221732,
+        "certified_staff_ratio": -0.123632,
+        "ambient_temp_c": -0.001812
+      },
+      "featureImportance": {
+        "inv_shelf_life": 0.6131,
+        "batch_prep_count": 0.2471,
+        "certified_staff_ratio": 0.1378,
+        "ambient_temp_c": 0.002
+      },
+      "trainMetrics": {
+        "r2": 0.7409,
+        "mae": 0.3199,
+        "rmse": 0.3823,
+        "mapePct": 20.23
+      },
+      "testMetrics": {
+        "r2": 0.7526,
+        "mae": 0.3086,
+        "rmse": 0.3666,
+        "mapePct": 19.61
+      }
+    },
+    "cashflowForecaster": {
+      "featureNames": [
+        "gross_revenue_million_vnd",
+        "total_cogs_million_vnd",
+        "waste_cost_million_vnd",
+        "labor_cost_million_vnd",
+        "is_weekend",
+        "certified_staff_ratio"
+      ],
+      "bias": 0.295166,
+      "weights": {
+        "gross_revenue_million_vnd": 0.968323,
+        "total_cogs_million_vnd": -1.027795,
+        "waste_cost_million_vnd": 0.479572,
+        "labor_cost_million_vnd": -0.672718,
+        "is_weekend": 0.016196,
+        "certified_staff_ratio": -0.92342
+      },
+      "standardizedMeans": {
+        "gross_revenue_million_vnd": 3.259354,
+        "total_cogs_million_vnd": 0.99022,
+        "waste_cost_million_vnd": 0.017853,
+        "labor_cost_million_vnd": 0.123936,
+        "is_weekend": 0.302326,
+        "certified_staff_ratio": 0.829817
+      },
+      "standardizedStds": {
+        "gross_revenue_million_vnd": 1.050427,
+        "total_cogs_million_vnd": 0.360134,
+        "waste_cost_million_vnd": 0.008298,
+        "labor_cost_million_vnd": 0.055666,
+        "is_weekend": 0.459355,
+        "certified_staff_ratio": 0.085997
+      },
+      "standardizedSlopes": {
+        "gross_revenue_million_vnd": 1.017153,
+        "total_cogs_million_vnd": -0.370144,
+        "waste_cost_million_vnd": 0.003979,
+        "labor_cost_million_vnd": -0.037448,
+        "is_weekend": 0.00744,
+        "certified_staff_ratio": -0.079411
+      },
+      "featureImportance": {
+        "gross_revenue_million_vnd": 0.6711,
+        "total_cogs_million_vnd": 0.2442,
+        "certified_staff_ratio": 0.0524,
+        "labor_cost_million_vnd": 0.0247,
+        "is_weekend": 0.0049,
+        "waste_cost_million_vnd": 0.0026
+      },
+      "trainMetrics": {
+        "r2": 0.9931,
+        "mae": 0.043,
+        "rmse": 0.0512,
+        "mapePct": 3.07
+      },
+      "testMetrics": {
+        "r2": 0.994,
+        "mae": 0.0424,
+        "rmse": 0.0514,
+        "mapePct": 2.74
+      }
+    }
+  },
+  "bomOptimizations": {
+    "R01": {
+      "currentPriceVnd": 55000.0,
+      "optimalPriceVnd": 60000.0,
+      "variableCostVnd": 20365.0,
+      "bomCostVnd": 17835.0,
+      "laborCostVnd": 2530.0,
+      "recommendedDailyBatches": 4,
+      "priceElasticity": -1.15
+    },
+    "R02": {
+      "currentPriceVnd": 52000.0,
+      "optimalPriceVnd": 57000.0,
+      "variableCostVnd": 20760.0,
+      "bomCostVnd": 18340.0,
+      "laborCostVnd": 2420.0,
+      "recommendedDailyBatches": 3,
+      "priceElasticity": -1.15
+    },
+    "R03": {
+      "currentPriceVnd": 49000.0,
+      "optimalPriceVnd": 53000.0,
+      "variableCostVnd": 14625.0,
+      "bomCostVnd": 12755.0,
+      "laborCostVnd": 1870.0,
+      "recommendedDailyBatches": 3,
+      "priceElasticity": -1.15
+    },
+    "R04": {
+      "currentPriceVnd": 59000.0,
+      "optimalPriceVnd": 64000.0,
+      "variableCostVnd": 17882.0,
+      "bomCostVnd": 15572.0,
+      "laborCostVnd": 2310.0,
+      "recommendedDailyBatches": 4,
+      "priceElasticity": -1.15
+    },
+    "R05": {
+      "currentPriceVnd": 39000.0,
+      "optimalPriceVnd": 43000.0,
+      "variableCostVnd": 11054.0,
+      "bomCostVnd": 10108.0,
+      "laborCostVnd": 946.0,
+      "recommendedDailyBatches": 2,
+      "priceElasticity": -1.15
+    },
+    "R06": {
+      "currentPriceVnd": 54000.0,
+      "optimalPriceVnd": 59000.0,
+      "variableCostVnd": 20294.0,
+      "bomCostVnd": 18028.0,
+      "laborCostVnd": 2266.0,
+      "recommendedDailyBatches": 4,
+      "priceElasticity": -1.15
+    },
+    "R07": {
+      "currentPriceVnd": 42000.0,
+      "optimalPriceVnd": 46000.0,
+      "variableCostVnd": 12678.0,
+      "bomCostVnd": 11028.0,
+      "laborCostVnd": 1650.0,
+      "recommendedDailyBatches": 2,
+      "priceElasticity": -1.15
+    },
+    "R08": {
+      "currentPriceVnd": 45000.0,
+      "optimalPriceVnd": 49000.0,
+      "variableCostVnd": 14762.0,
+      "bomCostVnd": 13002.0,
+      "laborCostVnd": 1760.0,
+      "recommendedDailyBatches": 4,
+      "priceElasticity": -1.15
+    },
+    "R09": {
+      "currentPriceVnd": 58000.0,
+      "optimalPriceVnd": 63000.0,
+      "variableCostVnd": 24665.0,
+      "bomCostVnd": 22575.0,
+      "laborCostVnd": 2090.0,
+      "recommendedDailyBatches": 2,
+      "priceElasticity": -1.15
+    },
+    "R10": {
+      "currentPriceVnd": 64000.0,
+      "optimalPriceVnd": 70000.0,
+      "variableCostVnd": 20210.0,
+      "bomCostVnd": 18890.0,
+      "laborCostVnd": 1320.0,
+      "recommendedDailyBatches": 4,
+      "priceElasticity": -1.15
+    }
+  },
+  "sensoryTwinModel": {
+    "modelName": "BrewForge-SensoryTwin-v2.0",
+    "version": "2.0.0",
+    "description": "Multi-axis sensory physics & extraction stability neural-surrogate model",
+    "optimalExtractionWindows": {
+      "ESPRESSO_MACHINE": {
+        "tempMinC": 90.0,
+        "tempMaxC": 94.0,
+        "secMin": 24,
+        "secMax": 32
+      },
+      "TEA_BREWER": {
+        "tempMinC": 80.0,
+        "tempMaxC": 95.0,
+        "secMin": 240,
+        "secMax": 540
+      },
+      "PHIN_FILTER": {
+        "tempMinC": 92.0,
+        "tempMaxC": 96.0,
+        "secMin": 240,
+        "secMax": 360
+      },
+      "MILK_STEAMER": {
+        "tempMinC": 58.0,
+        "tempMaxC": 66.0,
+        "secMin": 30,
+        "secMax": 50
+      }
+    }
+  }
+}

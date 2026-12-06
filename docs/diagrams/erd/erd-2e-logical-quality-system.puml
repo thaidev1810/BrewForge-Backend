@@ -1,0 +1,109 @@
+@startuml erd-2e-logical-quality-system
+!include ../_style.iuml
+skinparam class {
+  BackgroundColor<<ref>> #F2F2F2
+  BorderColor<<ref>> #9AA5B1
+  FontColor<<ref>> #6B7785
+}
+title ERD-2E Logical ERD — Quality audit, notifications and system
+left to right direction
+entity "BranchAudit" as BranchAudit {
+  * id <<PK>>
+  --
+  * branch_id <<FK>>
+  * recipe_version_id <<FK>>
+  * auditor_id <<FK>>
+  * audited_at
+  * score
+  * result
+    comment
+}
+entity "BranchAuditItem" as BranchAuditItem {
+  * id <<PK>>
+  --
+  * branch_audit_id <<FK>>
+  * criterion
+    expected
+    actual
+  * passed
+  * critical
+    comment
+    evidence_url
+}
+entity "CorrectiveAction" as CorrectiveAction {
+  * id <<PK>>
+  --
+  * branch_audit_id <<FK,UQ>>
+  * branch_id <<FK>>
+  * description
+  * retraining_required
+  * employee_ids
+  * status
+    due_date
+  * created_at
+    closed_at
+    closed_by <<FK>>
+    closure_note
+}
+entity "AuditLog" as AuditLog {
+  * id <<PK>>
+  --
+    user_id <<FK>>
+  * entity_type
+  * entity_id
+  * action
+    payload_json
+  * created_at
+}
+entity "Notification" as Notification {
+  * id <<PK>>
+  --
+  * user_id <<FK>>
+  * subject
+  * message
+  * email_status
+  * push_status
+  * attempts
+    last_error
+  * created_at
+    processed_at
+}
+entity "PushSubscription" as PushSubscription {
+  * id <<PK>>
+  --
+  * user_id <<FK>>
+  * endpoint <<UQ>>
+  * p256dh
+  * auth
+  * created_at
+}
+entity "SystemSetting" as SystemSetting {
+  * id <<PK>>
+  --
+  * setting_key <<UQ>>
+  * value
+  * updated_at
+    updated_by <<FK>>
+}
+entity "AppUser" as AppUser <<ref>> {
+  * id <<PK>>
+}
+entity "Branch" as Branch <<ref>> {
+  * id <<PK>>
+}
+entity "RecipeVersion" as RecipeVersion <<ref>> {
+  * id <<PK>>
+}
+BranchAudit }o--|| Branch
+BranchAudit }o--|| RecipeVersion
+BranchAudit }o--|| AppUser
+BranchAuditItem }o--|| BranchAudit
+CorrectiveAction |o--|| BranchAudit
+CorrectiveAction }o--|| Branch
+Notification }o--|| AppUser
+PushSubscription }o--|| AppUser
+legend bottom left
+  * = mandatory (NOT NULL)   PK primary key   FK foreign key   UQ unique
+  Grey entities belong to another subject area and are shown only for their key.
+endlegend
+@enduml

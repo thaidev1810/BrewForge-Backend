@@ -1,0 +1,101 @@
+@startuml erd-3c-physical-assessment-certification
+!include ../_style.iuml
+skinparam class {
+  BackgroundColor<<ref>> #F2F2F2
+  BorderColor<<ref>> #9AA5B1
+  FontColor<<ref>> #6B7785
+}
+title ERD-3C Physical ERD — Assessment and certification
+entity "quiz_attempt" as quiz_attempt {
+  * id : BIGINT <<PK>>
+  --
+  * quiz_id : BIGINT NOT NULL <<FK>>
+  * enrollment_id : BIGINT NOT NULL <<FK>>
+  * attempt_no : INTEGER NOT NULL
+  * score : INTEGER NOT NULL
+  * passed : BOOLEAN NOT NULL
+  * answers_json : JSONB NOT NULL
+  * attempted_at : TIMESTAMPTZ NOT NULL
+  ..
+  UNIQUE(enrollment_id, attempt_no)
+}
+entity "practical_schedule" as practical_schedule {
+  * id : BIGINT <<PK>>
+  --
+  * enrollment_id : BIGINT NOT NULL <<FK>>
+  * trainer_id : BIGINT NOT NULL <<FK>>
+  * scheduled_at : TIMESTAMPTZ NOT NULL
+  * location : VARCHAR(160) NOT NULL
+    note : VARCHAR(500)
+  * status : VARCHAR(12) NOT NULL
+  * created_at : TIMESTAMPTZ NOT NULL
+  ..
+  partial UNIQUE(enrollment_id)
+}
+entity "practical_video" as practical_video {
+  * id : BIGINT <<PK>>
+  --
+  * enrollment_id : BIGINT NOT NULL <<FK>>
+  * uploaded_by : BIGINT NOT NULL <<FK>>
+  * file_name : VARCHAR(255) NOT NULL
+  * content_type : VARCHAR(64) NOT NULL
+  * size_bytes : BIGINT NOT NULL
+  * sha256 : CHAR(64) NOT NULL
+  * storage_key : VARCHAR(255) NOT NULL <<UQ>>
+  * uploaded_at : TIMESTAMPTZ NOT NULL
+}
+entity "practical_evaluation" as practical_evaluation {
+  * id : BIGINT <<PK>>
+  --
+  * enrollment_id : BIGINT NOT NULL <<FK>>
+  * evaluated_by : BIGINT NOT NULL <<FK>>
+  * checklist_json : JSONB NOT NULL
+  * passed : BOOLEAN NOT NULL
+  * evaluated_at : TIMESTAMPTZ NOT NULL
+  * practical_video_id : BIGINT NOT NULL <<FK>>
+  ..
+  partial UNIQUE(practical_video_id)
+}
+entity "certificate" as certificate {
+  * id : BIGINT <<PK>>
+  --
+  * user_id : BIGINT NOT NULL <<FK>>
+  * course_id : BIGINT NOT NULL <<FK>>
+    recipe_version_id : BIGINT <<FK>>
+  * issued_at : TIMESTAMPTZ NOT NULL
+  * status : VARCHAR(16) NOT NULL
+    superseded_by : BIGINT <<FK>>
+  ..
+  UNIQUE(user_id, course_id, recipe_version_id)
+}
+entity "app_user" as app_user <<ref>> {
+  * id : BIGINT <<PK>>
+}
+entity "course" as course <<ref>> {
+  * id : BIGINT <<PK>>
+}
+entity "enrollment" as enrollment <<ref>> {
+  * id : BIGINT <<PK>>
+}
+entity "quiz" as quiz <<ref>> {
+  * id : BIGINT <<PK>>
+}
+entity "recipe_version" as recipe_version <<ref>> {
+  * id : BIGINT <<PK>>
+}
+quiz_attempt }o--|| quiz
+quiz_attempt }o--|| enrollment
+practical_schedule |o--|| enrollment
+practical_schedule }o--|| app_user
+practical_video }o--|| enrollment
+practical_evaluation }o--|| enrollment
+practical_evaluation |o--|| practical_video
+certificate }o--|| app_user
+certificate }o--|| course
+certificate }o--o| recipe_version
+certificate }o--o| certificate
+legend bottom left
+  * = mandatory (NOT NULL)   PK primary key   FK foreign key   UQ unique
+  Grey entities belong to another subject area and are shown only for their key.
+endlegend
+@enduml

@@ -13,6 +13,7 @@
        it is sent to the model and used to check what comes back. -->
   <ItemGroup>
     <EmbeddedResource Include="..\..\docs\reference\recipe-draft.schema.json" LogicalName="recipe-draft.schema.json" />
+    <EmbeddedResource Include="..\BrewForge.Infrastructure\Persistence\Seed\brewforge_finopt_model.json" LogicalName="brewforge_finopt_model.json" />
   </ItemGroup>
 
   <ItemGroup>

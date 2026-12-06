@@ -16,7 +16,7 @@ namespace BrewForge.Api.Tests;
 public sealed class SchemaMappingTests(BrewForgeApiFactory factory)
 {
     [Fact]
-    public async Task Migrations_create_the_54_tables_104_foreign_keys_and_5_triggers()
+    public async Task Migrations_create_the_45_tables_82_foreign_keys_and_3_triggers()
     {
         var (tables, foreignKeys, triggers) = await factory.WithDbAsync(async db => (
             await ScalarAsync(db, """SELECT count(*)::int AS "Value" FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE'"""),
@@ -24,17 +24,12 @@ public sealed class SchemaMappingTests(BrewForgeApiFactory factory)
             await ScalarAsync(db, """SELECT count(DISTINCT trigger_name)::int AS "Value" FROM information_schema.triggers WHERE trigger_schema = 'public'""")));
 
         // The 34 tables and 62 foreign keys of the developer pack; the practical video with its three
-        // foreign keys (002); notifications and push subscriptions with one each (003); categories and
-        // branch audits (004: 4 tables, 7 foreign keys); products, question bank, practical schedule and
-        // settings (005: 4 tables, 8 foreign keys); the impact run header (006: 1 table, no foreign key);
-        // the variants of a version and their ingredients, frozen by two triggers of their own (008); the
-        // pictures of a lesson (009); feedback on a recipe (011); progress per lesson (012: 1 table, 3
-        // foreign keys). 007 and 010 only add columns. The POS import idempotency ledger, keyed by user
-        // and key, with a foreign key to the user (016: 1 table, 1 foreign key). Stock receipts and counts
-        // for ingredient loss control, each with three foreign keys (019: 2 tables, 6 foreign keys).
-        Assert.Equal(54, tables);
-        Assert.Equal(104, foreignKeys);
-        Assert.Equal(5, triggers);
+        // foreign keys (002); notifications and push subscriptions with one each (003); categories and branch
+        // audits with 7 foreign keys over four tables (004); products, question bank, practical schedule and
+        // settings with 8 over four more (005).
+        Assert.Equal(45, tables);
+        Assert.Equal(82, foreignKeys);
+        Assert.Equal(3, triggers);
     }
 
     [Fact]
@@ -69,9 +64,7 @@ public sealed class SchemaMappingTests(BrewForgeApiFactory factory)
                     continue;
                 }
 
-                // xmin is a Postgres system column (the row version used as a concurrency token);
-                // it is a real column but information_schema.columns never lists it, so leave it out.
-                var mapped = entity.GetProperties().Select(p => p.GetColumnName()).Where(c => c != "xmin").ToList();
+                var mapped = entity.GetProperties().Select(p => p.GetColumnName()).ToList();
                 found.AddRange(mapped.Except(actual).Select(c => $"{table}.{c}: mapped by {entity.ClrType.Name} but not in the schema"));
                 found.AddRange(actual.Except(mapped).Select(c => $"{table}.{c}: in the schema but not mapped by {entity.ClrType.Name}"));
             }

@@ -3,6 +3,7 @@ using BrewForge.Application.Common;
 using BrewForge.Application.Courses;
 using BrewForge.Application.MasterData;
 using BrewForge.Application.Training;
+using BrewForge.Application.Users;
 using BrewForge.Domain.Identity;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -86,12 +87,11 @@ public sealed class QuestionBankController(QuestionBankService bank) : Controlle
 [Route("api/v1/assignments")]
 public sealed class AssignmentsController(AssignmentService assignments) : ControllerBase
 {
-    /// <summary><c>?branchId=&amp;courseId=&amp;stage=ASSIGNED|IN_PROGRESS|THEORY_COMPLETED|QUIZ_PASSED|PRACTICAL_PENDING|COMPLETED|LOCKED|CLOSED&amp;overdue=true|false</c></summary>
+    /// <summary><c>?branchId=&amp;courseId=&amp;status=ASSIGNED|IN_PROGRESS|THEORY_COMPLETED|QUIZ_PASSED|PRACTICAL_PENDING|COMPLETED|OVERDUE</c></summary>
     [HttpGet, AuthorizeRoles(RoleName.Trainer, RoleName.TrainingManager, RoleName.BranchManager)]
     public Task<PagedResult<AssignmentDto>> List([FromQuery] PageQuery paging, [FromQuery] long? branchId,
-        [FromQuery] long? courseId, [FromQuery] string? stage, [FromQuery] bool? overdue,
-        CancellationToken cancellationToken) =>
-        assignments.ListAsync(paging, branchId, courseId, stage, overdue, cancellationToken);
+        [FromQuery] long? courseId, [FromQuery] string? status, CancellationToken cancellationToken) =>
+        assignments.ListAsync(paging, branchId, courseId, status, cancellationToken);
 
     [HttpPost, AuthorizeRoles(RoleName.Trainer, RoleName.TrainingManager)]
     public async Task<ActionResult<AssignmentResultDto>> Assign(AssignmentRequest request, CancellationToken cancellationToken) =>
@@ -142,10 +142,16 @@ public sealed class SkillsController(SkillService skills) : ControllerBase
     public Task<IReadOnlyList<SkillDto>> Mine(CancellationToken cancellationToken) => skills.MySkillsAsync(cancellationToken);
 
     /// <summary>One row per employee: certified skills out of required, in training, overdue. A branch manager sees their own branch.</summary>
-    [HttpGet("dashboards/employees"), AuthorizeRoles(RoleName.BranchManager, RoleName.Trainer, RoleName.TrainingManager, RoleName.Admin)]
+    [HttpGet("dashboards/employees"), AuthorizeRoles(RoleName.BranchManager, RoleName.Trainer, RoleName.TrainingManager, RoleName.Admin, RoleName.QualityAuditor)]
     public Task<IReadOnlyList<EmployeeSkillSummaryDto>> Employees([FromQuery] long? branchId,
         CancellationToken cancellationToken) =>
         skills.EmployeesAsync(branchId, cancellationToken);
+
+    /// <summary>Active users for assignment, session trainer and branch audit pickers.</summary>
+    [HttpGet("user-directory"), AuthorizeRoles(RoleName.Admin, RoleName.Trainer, RoleName.TrainingManager, RoleName.QualityAuditor, RoleName.RdManager, RoleName.BranchManager)]
+    public Task<IReadOnlyList<UserDirectoryItemDto>> Directory([FromQuery] string? role, [FromQuery] long? branchId,
+        [FromServices] UserService users, CancellationToken cancellationToken) =>
+        users.DirectoryAsync(role, branchId, cancellationToken);
 }
 
 /// <summary>The few values an administrator maintains.</summary>

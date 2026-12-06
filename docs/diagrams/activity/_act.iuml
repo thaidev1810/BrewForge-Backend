@@ -1,0 +1,12 @@
+!include ../_style.iuml
+skinparam activity {
+  BackgroundColor #FFFFFF
+  BorderColor #14233A
+  DiamondBackgroundColor #FFFFFF
+  DiamondBorderColor #14233A
+}
+skinparam swimlane {
+  BorderColor #8A97A8
+  TitleFontStyle bold
+  TitleFontColor #14233A
+}

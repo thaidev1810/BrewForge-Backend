@@ -1,0 +1,98 @@
+@startuml erd-2d-logical-launch-sales-impact
+!include ../_style.iuml
+skinparam class {
+  BackgroundColor<<ref>> #F2F2F2
+  BorderColor<<ref>> #9AA5B1
+  FontColor<<ref>> #6B7785
+}
+title ERD-2D Logical ERD — Pilot, launch, sales and change impact
+left to right direction
+entity "PilotProgram" as PilotProgram {
+  * id <<PK>>
+  --
+  * recipe_version_id <<FK>>
+  * name
+  * start_date
+  * end_date
+  * criteria_json
+  * min_certified_staff
+  * state
+  * created_by <<FK>>
+}
+entity "PilotBranch" as PilotBranch {
+  * id <<PK>>
+  --
+  * pilot_program_id <<FK>>
+  * branch_id <<FK>>
+  * readiness_state
+    went_live_at
+}
+entity "LaunchDecision" as LaunchDecision {
+  * id <<PK>>
+  --
+  * pilot_program_id <<FK,UQ>>
+  * decision
+  * evaluated_json
+  * decided_by <<FK>>
+  * decided_at
+}
+entity "BranchLaunchStatus" as BranchLaunchStatus {
+  * id <<PK>>
+  --
+  * branch_id <<FK>>
+  * recipe_id <<FK>>
+    recipe_version_id <<FK>>
+  * status
+  * min_certified_staff
+  * certified_count
+  * coverage_met
+    live_since
+}
+entity "SalesRecord" as SalesRecord {
+  * id <<PK>>
+  --
+  * branch_id <<FK>>
+  * recipe_id <<FK>>
+    recipe_version_id <<FK>>
+  * trading_date
+  * cups_sold
+  * source
+  * recorded_by <<FK>>
+  * recorded_at
+}
+entity "ChangeImpact" as ChangeImpact {
+  * id <<PK>>
+  --
+  * analysis_run_id
+  * trigger_entity
+  * trigger_id
+  * affected_entity
+  * affected_id
+  * impact_type
+  * committed
+  * created_at
+}
+entity "Branch" as Branch <<ref>> {
+  * id <<PK>>
+}
+entity "Recipe" as Recipe <<ref>> {
+  * id <<PK>>
+}
+entity "RecipeVersion" as RecipeVersion <<ref>> {
+  * id <<PK>>
+}
+PilotProgram |o--|| RecipeVersion
+PilotBranch }o--|| PilotProgram
+PilotBranch }o--|| Branch
+LaunchDecision |o--|| PilotProgram
+BranchLaunchStatus }o--|| Branch
+BranchLaunchStatus }o--|| Recipe
+BranchLaunchStatus }o--o| RecipeVersion
+SalesRecord }o--|| Branch
+SalesRecord }o--|| Recipe
+SalesRecord }o--o| RecipeVersion
+legend bottom left
+  * = mandatory (NOT NULL)   PK primary key   FK foreign key   UQ unique
+  Grey entities belong to another subject area and are shown only for their key.
+endlegend
+@enduml

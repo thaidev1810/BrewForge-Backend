@@ -99,11 +99,10 @@ public sealed partial class AuthorizationMatrixTests(BrewForgeApiFactory factory
         return client.SendAsync(request);
     }
 
-    // "api/v1/users/{id:long}" -> "/users/{id}"; "api/v1/.../{**key}" -> "/.../{key}"
+    // "api/v1/users/{id:long}" -> "/users/{id}"
     private static string Normalize(string rawRoute) =>
         RouteConstraint().Replace(rawRoute["api/v1".Length..], "{$1}");
 
-    // "{id:long}" and the catch-all "{**key}" both come out as "{id}" and "{key}".
-    [GeneratedRegex(@"\{\*{0,2}(\w+)(?::[^}]+)?\}")]
+    [GeneratedRegex(@"\{(\w+)(?::[^}]+)?\}")]
     private static partial Regex RouteConstraint();
 }

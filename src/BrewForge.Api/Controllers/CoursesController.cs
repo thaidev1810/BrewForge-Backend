@@ -1,8 +1,6 @@
 using BrewForge.Api.Auth;
 using BrewForge.Application.Common;
 using BrewForge.Application.Courses;
-using BrewForge.Domain.Common;
-using BrewForge.Domain.Courses;
 using BrewForge.Domain.Identity;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -17,7 +15,7 @@ namespace BrewForge.Api.Controllers;
 [Route("api/v1/courses")]
 public sealed class CoursesController(CourseService courses) : ControllerBase
 {
-    [HttpGet, AuthorizeRoles(RoleName.Trainer, RoleName.TrainingManager, RoleName.RdManager)]
+    [HttpGet, AuthorizeRoles(RoleName.Trainer, RoleName.TrainingManager, RoleName.RdManager, RoleName.QualityAuditor, RoleName.BranchManager)]
     public Task<PagedResult<CourseDto>> List([FromQuery] PageQuery paging, [FromQuery] string? q,
         [FromQuery] string? state, [FromQuery] string? courseType, [FromQuery] long? recipeVersionId,
         CancellationToken cancellationToken) =>
@@ -33,24 +31,14 @@ public sealed class CoursesController(CourseService courses) : ControllerBase
     }
 
     /// <summary>Includes the modules, the quiz and the practical checklist.</summary>
-    [HttpGet("{id:long}"), AuthorizeRoles(RoleName.Trainer, RoleName.TrainingManager, RoleName.RdManager)]
+    [HttpGet("{id:long}"), AuthorizeRoles(RoleName.Trainer, RoleName.TrainingManager)]
     public Task<CourseDetailDto> Get(long id, CancellationToken cancellationToken) =>
         courses.GetAsync(id, cancellationToken);
 
     /// <summary>The seven modules in order, each lesson rendered from the bound version (BR-22).</summary>
-    [HttpGet("{id:long}/modules"), AuthorizeRoles(RoleName.Trainer, RoleName.TrainingManager, RoleName.RdManager)]
+    [HttpGet("{id:long}/modules"), AuthorizeRoles(RoleName.Trainer, RoleName.TrainingManager)]
     public Task<IReadOnlyList<CourseModuleDto>> Modules(long id, CancellationToken cancellationToken) =>
         courses.GetModulesAsync(id, cancellationToken);
-
-    /// <summary>
-    /// <c>?q=&amp;branchId=&amp;page=&amp;size=&amp;sort=</c>; <c>branchId</c> is the branch of the class.
-    /// The active trainers for a session, each flagged eligible (BR-34, and of that branch or of none)
-    /// or with the reason they are not.
-    /// </summary>
-    [HttpGet("{id:long}/eligible-trainers"), AuthorizeRoles(RoleName.Trainer, RoleName.TrainingManager)]
-    public Task<PagedResult<TrainerOptionDto>> EligibleTrainers(long id, [FromQuery] PageQuery paging,
-        [FromQuery] string? q, [FromQuery] long? branchId, CancellationToken cancellationToken) =>
-        courses.EligibleTrainersAsync(id, paging, q, branchId, cancellationToken);
 
     [HttpGet("{id:long}/quiz"), Authorize(Policy = Policies.Trainer)]
     public Task<QuizDto> GetQuiz(long id, CancellationToken cancellationToken) =>
@@ -61,7 +49,7 @@ public sealed class CoursesController(CourseService courses) : ControllerBase
     public Task<QuizDto> UpdateQuiz(long id, QuizRequest request, CancellationToken cancellationToken) =>
         courses.UpdateQuizAsync(id, request, cancellationToken);
 
-    [HttpGet("{id:long}/quiz/questions"), Authorize(Policy = Policies.Trainer)]
+    [HttpGet("{id:long}/quiz/questions"), AuthorizeRoles(RoleName.Trainer, RoleName.TrainingManager)]
     public Task<IReadOnlyList<QuizQuestionDto>> ListQuestions(long id, CancellationToken cancellationToken) =>
         courses.ListQuestionsAsync(id, cancellationToken);
 
@@ -86,12 +74,12 @@ public sealed class CoursesController(CourseService courses) : ControllerBase
         courses.SubmitAsync(id, cancellationToken);
 
     /// <summary>UC-28. PENDING_APPROVAL to PUBLISHED.</summary>
-    [HttpPost("{id:long}/approve"), Authorize(Policy = Policies.RdManager)]
+    [HttpPost("{id:long}/approve"), Authorize(Policy = Policies.TrainingManager)]
     public Task<CourseDetailDto> Approve(long id, CancellationToken cancellationToken) =>
         courses.ApproveAsync(id, cancellationToken);
 
     /// <summary>UC-28. <c>{ comment }</c>. Back to DRAFT.</summary>
-    [HttpPost("{id:long}/return"), Authorize(Policy = Policies.RdManager)]
+    [HttpPost("{id:long}/return"), Authorize(Policy = Policies.TrainingManager)]
     public Task<CourseDetailDto> Return(long id, ReturnCourseRequest request, CancellationToken cancellationToken) =>
         courses.ReturnAsync(id, request, cancellationToken);
 
@@ -103,6 +91,15 @@ public sealed class CoursesController(CourseService courses) : ControllerBase
     [HttpPost("{id:long}/rebuild"), Authorize(Policy = Policies.Trainer)]
     public Task<CourseDetailDto> Rebuild(long id, CancellationToken cancellationToken) =>
         courses.RebuildAsync(id, cancellationToken);
+
+    [HttpPost("{id:long}/archive"), AuthorizeRoles(RoleName.TrainingManager, RoleName.Trainer)]
+    public Task<CourseDetailDto> Archive(long id, CancellationToken cancellationToken) =>
+        courses.ArchiveAsync(id, cancellationToken);
+
+    /// <summary>AI Co-Pilot: auto-populates authored lessons, checklist and 7-module quiz in DRAFT.</summary>
+    [HttpPost("{id:long}/ai-populate"), Authorize(Policy = Policies.Trainer)]
+    public Task<CourseDetailDto> AiPopulate(long id, CancellationToken cancellationToken) =>
+        courses.AiPopulateAsync(id, cancellationToken);
 }
 
 [ApiController]
@@ -149,49 +146,21 @@ public sealed class LessonsController(CourseService courses) : ControllerBase
         await courses.DeleteLessonAsync(id, cancellationToken);
         return NoContent();
     }
-
-    /// <summary>
-    /// Adds a picture to the lesson: <c>multipart/form-data</c> with one PNG,
-    /// JPEG, WebP or GIF of at most 5 MB in the field <c>file</c>. Not in the
-    /// contract table. 409 BR-30 on a GENERATED module.
-    /// </summary>
-    [HttpPost("{id:long}/media")]
-    [RequestSizeLimit(LessonMedia.MaxBytes + 64 * 1024)]
-    public async Task<ActionResult<LessonMediaDto>> AddMedia(long id, CancellationToken cancellationToken)
-    {
-        // Read here rather than bound, for the reason given at the POS import.
-        var file = Request.HasFormContentType
-            ? (await Request.ReadFormAsync(cancellationToken)).Files.GetFile("file")
-            : null;
-        if (file is null)
-        {
-            throw DomainException.Validation("A picture is required, sent as multipart/form-data in the field 'file'.",
-                new ErrorDetail("file", "is required"));
-        }
-        await using var content = file.OpenReadStream();
-        var picture = await courses.AddLessonMediaAsync(id, file.FileName, content, cancellationToken);
-        return Created(picture.Url, picture);
-    }
 }
 
-/// <summary>The pictures of lessons. Not in the contract table.</summary>
 [ApiController]
-[Route("api/v1/lesson-media")]
-public sealed class LessonMediaController(CourseService courses) : ControllerBase
+[Route("api/v1/quiz-questions")]
+[Authorize(Policy = Policies.Trainer)]
+public sealed class QuizQuestionsController(CourseService courses) : ControllerBase
 {
-    /// <summary>The picture itself, for any signed-in user: a learner sees it in the lesson.</summary>
-    [HttpGet("{id:long}")]
-    public async Task<IActionResult> Get(long id, CancellationToken cancellationToken)
-    {
-        var picture = await courses.OpenLessonMediaAsync(id, cancellationToken);
-        return File(picture.Content, picture.ContentType);
-    }
+    [HttpPut("{id:long}")]
+    public Task<QuizQuestionDto> Update(long id, QuizQuestionRequest request, CancellationToken cancellationToken) =>
+        courses.UpdateQuestionAsync(id, request, cancellationToken);
 
-    [HttpDelete("{id:long}"), Authorize(Policy = Policies.Trainer)]
+    [HttpDelete("{id:long}")]
     public async Task<IActionResult> Delete(long id, CancellationToken cancellationToken)
     {
-        await courses.DeleteLessonMediaAsync(id, cancellationToken);
+        await courses.DeleteQuestionAsync(id, cancellationToken);
         return NoContent();
     }
 }
-

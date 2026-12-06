@@ -12,10 +12,6 @@ public sealed class SchedulerOptions
 
     /// <summary>How often queued notifications are delivered. Zero or less turns the dispatcher off.</summary>
     public int NotificationIntervalSeconds { get; set; } = 30;
-
-    /// <summary>How often learners are reminded of courses due soon and overdue ones are reported. Zero or less turns it off.</summary>
-    public int ReminderIntervalMinutes { get; set; } = 60;
-
 }
 
 /// <summary>
@@ -51,8 +47,6 @@ public sealed class PilotEndScheduler(IServiceScopeFactory scopes, IOptions<Sche
     public async Task RunOnceAsync(CancellationToken cancellationToken)
     {
         await using var scope = scopes.CreateAsyncScope();
-        var pilots = scope.ServiceProvider.GetRequiredService<PilotService>();
-        await pilots.EndDueAsync(cancellationToken);
-        await pilots.RemindMissingSalesAsync(cancellationToken);
+        await scope.ServiceProvider.GetRequiredService<PilotService>().EndDueAsync(cancellationToken);
     }
 }

@@ -3,6 +3,7 @@ using BrewForge.Application.Auth;
 using BrewForge.Application.Courses;
 using BrewForge.Application.Dashboards;
 using BrewForge.Application.Impact;
+using BrewForge.Application.Intelligence;
 using BrewForge.Application.Launch;
 using BrewForge.Application.MasterData;
 using BrewForge.Application.Notifications;
@@ -40,7 +41,6 @@ public static class DependencyInjection
         services.AddScoped<RecipeValidationService>();
         services.AddScoped<RecipeDraftingService>();
         services.AddScoped<RecipeReleaseService>();
-        services.AddScoped<RecipeFeedbackService>();
 
         services.AddScoped<CourseRenderer>();
         services.AddScoped<CourseService>();
@@ -49,7 +49,6 @@ public static class DependencyInjection
         services.AddScoped<TrainingRegulationService>();
         services.AddScoped<TrainingClassService>();
         services.AddScoped<LearningService>();
-        services.AddScoped<LearningPathService>();
         services.AddScoped<AssessmentService>();
         services.AddScoped<LaunchReadinessService>();
         services.AddScoped<LaunchHistory>();
@@ -63,9 +62,9 @@ public static class DependencyInjection
 
         services.AddScoped<SalesService>();
         services.AddScoped<PosImportService>();
-        services.AddScoped<Inventory.StockService>();
         services.AddScoped<SalesAnalyticsService>();
         services.AddScoped<DashboardService>();
+        services.AddScoped<IntelligenceService>();
         return services;
     }
 }

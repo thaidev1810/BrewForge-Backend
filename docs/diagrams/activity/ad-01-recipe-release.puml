@@ -1,0 +1,41 @@
+@startuml ad-01-recipe-release
+!include _act.iuml
+title AD-01 (WF-01) Standardise and release a recipe SOP
+|#FCEBDD|R&D Specialist|
+start
+:Create recipe and new version;
+if (Use AI draft?) then (yes)
+  |#F7F7F7|LLM provider «external»|
+  :Return structured draft;
+  |#FFFFFF|BrewForge|
+  :Validate JSON schema, log call;
+else (no)
+  |R&D Specialist|
+  :Enter steps, ingredients,\nequipment, dependencies;
+endif
+|R&D Specialist|
+repeat
+  :Submit version;
+  |BrewForge|
+  :Run equipment, ordering\nand ingredient checks;
+backward:Repair reported violations;
+  |R&D Specialist|
+repeat while ([any check failed]) is (yes)
+->no;
+|BrewForge|
+:Version VALIDATED;
+|#E8EDF3|R&D Manager|
+:Review version;
+if (Approve?) then (yes)
+  :Release version;
+  |BrewForge|
+  :Seal version (immutable),\nsupersede previous release;
+  :Run impact analysis, flag courses\nand certificates of old version;
+  :Notify trainers and managers;
+  stop
+else (no)
+  |BrewForge|
+  :Version REJECTED,\nback to DRAFT;
+  end
+endif
+@enduml
