@@ -67,6 +67,37 @@ public sealed class RecipeService(IBrewForgeDbContext db, ICurrentUser currentUs
         return ToDto(recipe, []);
     }
 
+    public async Task<RecipeDto> UpdateAsync(long id, UpdateRecipeRequest request, CancellationToken cancellationToken)
+    {
+        var recipe = await FindTrackedRecipeAsync(id, cancellationToken);
+        recipe.Update(request.Name, request.Category);
+
+        db.Audit(AuditEntities.Recipe, () => recipe.Id, AuditActions.Update,
+            new { recipe.RecipeCode, recipe.Name, category = recipe.Category.Code() });
+        await db.SaveChangesAsync(cancellationToken);
+        return ToDto(recipe, await VersionFactsAsync([id], cancellationToken));
+    }
+
+    public async Task<RecipeDto> DiscontinueAsync(long id, CancellationToken cancellationToken)
+    {
+        var recipe = await FindTrackedRecipeAsync(id, cancellationToken);
+        recipe.Discontinue();
+
+        db.Audit(AuditEntities.Recipe, () => recipe.Id, AuditActions.Discontinue, new { recipe.RecipeCode });
+        await db.SaveChangesAsync(cancellationToken);
+        return ToDto(recipe, await VersionFactsAsync([id], cancellationToken));
+    }
+
+    public async Task<RecipeDto> ActivateAsync(long id, CancellationToken cancellationToken)
+    {
+        var recipe = await FindTrackedRecipeAsync(id, cancellationToken);
+        recipe.Activate();
+
+        db.Audit(AuditEntities.Recipe, () => recipe.Id, AuditActions.Activate, new { recipe.RecipeCode });
+        await db.SaveChangesAsync(cancellationToken);
+        return ToDto(recipe, await VersionFactsAsync([id], cancellationToken));
+    }
+
     public async Task<IReadOnlyList<RecipeVersionSummaryDto>> ListVersionsAsync(long recipeId,
         CancellationToken cancellationToken)
     {
@@ -280,6 +311,10 @@ public sealed class RecipeService(IBrewForgeDbContext db, ICurrentUser currentUs
 
     private async Task<Recipe> FindRecipeAsync(long id, CancellationToken cancellationToken) =>
         await db.Recipes.AsNoTracking().SingleOrDefaultAsync(r => r.Id == id, cancellationToken)
+        ?? throw DomainException.NotFound("Recipe", id);
+
+    private async Task<Recipe> FindTrackedRecipeAsync(long id, CancellationToken cancellationToken) =>
+        await db.Recipes.SingleOrDefaultAsync(r => r.Id == id, cancellationToken)
         ?? throw DomainException.NotFound("Recipe", id);
 
     private async Task<Dictionary<long, VersionFacts>> VersionFactsAsync(IReadOnlyCollection<long> recipeIds,

@@ -22,6 +22,7 @@ public sealed record UserDto(long Id, string Username, string Email, string Full
 /// </summary>
 public sealed record UserLookupDto(long Id, string Username, string FullName, RoleName Role, long? BranchId,
     string? BranchName, bool Active);
+public sealed record UserDirectoryItemDto(long Id, string Username, string FullName, RoleName Role, long? BranchId);
 
 public sealed record CreateUserRequest(string? Username, string? Email, string? Password, string? FullName,
     RoleName? Role, long? BranchId);
@@ -119,6 +120,19 @@ public sealed class UserService(IBrewForgeDbContext db, IPasswordHasher hasher, 
         var items = users.Select(u => new UserLookupDto(u.Id, u.Username, u.FullName, u.Role.RoleName, u.BranchId,
             u.BranchId is { } b ? branchNames.GetValueOrDefault(b) : null, u.Status == UserStatus.Active)).ToList();
         return new PagedResult<UserLookupDto>(items, pageNo, pageSize, total);
+    }
+
+    /// <summary>Active users for assignment, session trainer and branch audit pickers. Branch-scoped for store managers.</summary>
+    public async Task<IReadOnlyList<UserDirectoryItemDto>> DirectoryAsync(string? role, long? branchId,
+        CancellationToken cancellationToken)
+    {
+        var roleFilter = PagingExtensions.ParseFilter<RoleName>(role, "role");
+        var query = db.Users.AsNoTracking().Include(u => u.Role).Where(u => u.Status == UserStatus.Active);
+        if (roleFilter is not null) query = query.Where(u => u.Role.RoleName == roleFilter);
+        if (branchId is not null) query = query.Where(u => u.BranchId == branchId);
+
+        var rows = await query.OrderBy(u => u.FullName).ThenBy(u => u.Id).ToListAsync(cancellationToken);
+        return [.. rows.Select(u => new UserDirectoryItemDto(u.Id, u.Username, u.FullName, u.Role.RoleName, u.BranchId))];
     }
 
     public async Task<UserDto> CreateAsync(CreateUserRequest request, CancellationToken cancellationToken)

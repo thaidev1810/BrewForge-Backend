@@ -251,6 +251,20 @@ public sealed class Course : INeverDeleted
         return Quiz.AddQuestion(module, questionText, options, correctOption);
     }
 
+    public QuizQuestion UpdateQuizQuestion(QuizQuestion question, long? courseModuleId, string? questionText,
+        IReadOnlyList<QuizOption>? options, string? correctOption)
+    {
+        EnsureEditable();
+        var module = courseModuleId is { } id ? _modules.SingleOrDefault(m => m.Id == id) : null;
+        return Quiz.UpdateQuestion(question, module, questionText, options, correctOption);
+    }
+
+    public void RemoveQuizQuestion(QuizQuestion question)
+    {
+        EnsureEditable();
+        Quiz.RemoveQuestion(question);
+    }
+
     // ---------------------------------------------------------------- lifecycle
 
     /// <summary>

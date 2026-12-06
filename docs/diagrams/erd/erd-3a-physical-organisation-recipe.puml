@@ -1,0 +1,175 @@
+@startuml erd-3a-physical-organisation-recipe
+!include ../_style.iuml
+skinparam class {
+  BackgroundColor<<ref>> #F2F2F2
+  BorderColor<<ref>> #9AA5B1
+  FontColor<<ref>> #6B7785
+}
+title ERD-3A Physical ERD — Organisation, master data and Recipe/SOP
+entity "role" as role {
+  * id : BIGINT <<PK>>
+  --
+  * role_name : VARCHAR(40) NOT NULL <<UQ>>
+  * permissions : JSONB NOT NULL
+}
+entity "app_user" as app_user {
+  * id : BIGINT <<PK>>
+  --
+  * username : VARCHAR(64) NOT NULL <<UQ>>
+  * email : VARCHAR(160) NOT NULL <<UQ>>
+  * password_hash : VARCHAR(255) NOT NULL
+  * full_name : VARCHAR(120) NOT NULL
+  * role_id : BIGINT NOT NULL <<FK>>
+    branch_id : BIGINT <<FK>>
+  * status : VARCHAR(16) NOT NULL
+  * created_at : TIMESTAMPTZ NOT NULL
+}
+entity "branch" as branch {
+  * id : BIGINT <<PK>>
+  --
+  * branch_code : VARCHAR(16) NOT NULL <<UQ>>
+  * name : VARCHAR(120) NOT NULL
+    address : VARCHAR(255)
+  * status : VARCHAR(16) NOT NULL
+}
+entity "category" as category {
+  * id : BIGINT <<PK>>
+  --
+  * kind : VARCHAR(12) NOT NULL
+  * code : VARCHAR(40) NOT NULL
+  * name : VARCHAR(120) NOT NULL
+  * status : VARCHAR(12) NOT NULL
+  * created_at : TIMESTAMPTZ NOT NULL
+  ..
+  UNIQUE(kind, code)
+}
+entity "ingredient" as ingredient {
+  * id : BIGINT <<PK>>
+  --
+  * ingredient_code : VARCHAR(24) NOT NULL <<UQ>>
+  * name : VARCHAR(120) NOT NULL
+  * unit : VARCHAR(12) NOT NULL
+  * shelf_life_hours : INTEGER NOT NULL
+    storage_rule : VARCHAR(255)
+  * status : VARCHAR(16) NOT NULL
+}
+entity "standard_equipment" as standard_equipment {
+  * id : BIGINT <<PK>>
+  --
+  * equipment_code : VARCHAR(24) NOT NULL <<UQ>>
+  * equipment_class : VARCHAR(40) NOT NULL <<UQ>>
+  * min_threshold : NUMERIC(10,3) NOT NULL
+  * max_threshold : NUMERIC(10,3) NOT NULL
+  * dosing_unit : VARCHAR(12) NOT NULL
+  * status : VARCHAR(16) NOT NULL
+}
+entity "product" as product {
+  * id : BIGINT <<PK>>
+  --
+  * product_code : VARCHAR(24) NOT NULL <<UQ>>
+  * name : VARCHAR(120) NOT NULL
+    category_id : BIGINT <<FK>>
+    recipe_id : BIGINT <<FK>>
+    description : VARCHAR(1000)
+    image_url : VARCHAR(500)
+  * status : VARCHAR(12) NOT NULL
+  * created_by : BIGINT NOT NULL <<FK>>
+  * created_at : TIMESTAMPTZ NOT NULL
+}
+entity "recipe" as recipe {
+  * id : BIGINT <<PK>>
+  --
+  * recipe_code : VARCHAR(24) NOT NULL <<UQ>>
+  * name : VARCHAR(120) NOT NULL
+  * category : VARCHAR(40) NOT NULL
+  * origin : VARCHAR(16) NOT NULL
+  * created_by : BIGINT NOT NULL <<FK>>
+  * status : VARCHAR(16) NOT NULL
+  * created_at : TIMESTAMPTZ NOT NULL
+}
+entity "recipe_version" as recipe_version {
+  * id : BIGINT <<PK>>
+  --
+  * recipe_id : BIGINT NOT NULL <<FK>>
+  * version_no : INTEGER NOT NULL
+  * state : VARCHAR(16) NOT NULL
+  * is_immutable : BOOLEAN NOT NULL
+    content_hash : CHAR(64)
+  * created_by : BIGINT NOT NULL <<FK>>
+    approved_by : BIGINT <<FK>>
+    released_at : TIMESTAMPTZ
+    superseded_at : TIMESTAMPTZ
+  ..
+  UNIQUE(recipe_id, version_no)
+  partial UNIQUE(recipe_id)
+}
+entity "recipe_step" as recipe_step {
+  * id : BIGINT <<PK>>
+  --
+  * recipe_version_id : BIGINT NOT NULL <<FK>>
+  * step_order : INTEGER NOT NULL
+  * action_text : VARCHAR(500) NOT NULL
+    equipment_class : VARCHAR(40) <<FK>>
+    technique_gate : VARCHAR(255)
+    duration_seconds : INTEGER
+  ..
+  UNIQUE(recipe_version_id, step_order)
+}
+entity "step_dependency" as step_dependency {
+  * id : BIGINT <<PK>>
+  --
+  * step_id : BIGINT NOT NULL <<FK>>
+  * depends_on_step_id : BIGINT NOT NULL <<FK>>
+  * dependency_type : VARCHAR(24) NOT NULL
+  ..
+  UNIQUE(step_id, depends_on_step_id)
+}
+entity "step_ingredient" as step_ingredient {
+  * id : BIGINT <<PK>>
+  --
+  * step_id : BIGINT NOT NULL <<FK>>
+  * ingredient_id : BIGINT NOT NULL <<FK>>
+  * quantity : NUMERIC(10,3) NOT NULL
+  * unit : VARCHAR(12) NOT NULL
+  ..
+  UNIQUE(step_id, ingredient_id)
+}
+entity "validation_result" as validation_result {
+  * id : BIGINT <<PK>>
+  --
+  * recipe_version_id : BIGINT NOT NULL <<FK>>
+  * check_type : VARCHAR(24) NOT NULL
+  * passed : BOOLEAN NOT NULL
+    step_id : BIGINT <<FK>>
+    violation_detail : JSONB
+  * run_at : TIMESTAMPTZ NOT NULL
+}
+entity "ai_draft_log" as ai_draft_log {
+  * id : BIGINT <<PK>>
+  --
+  * recipe_id : BIGINT NOT NULL <<FK>>
+  * prompt_text : TEXT NOT NULL
+  * model_name : VARCHAR(64) NOT NULL
+    raw_response : JSONB
+  * schema_valid : BOOLEAN NOT NULL
+  * created_at : TIMESTAMPTZ NOT NULL
+}
+app_user }o--|| role
+app_user }o--o| branch
+product }o--o| category
+product }o--o| recipe
+recipe_version |o--|| recipe
+recipe_step }o--|| recipe_version
+recipe_step }o--o| standard_equipment
+step_dependency }o--|| recipe_step
+step_dependency }o--|| recipe_step
+step_ingredient }o--|| recipe_step
+step_ingredient }o--|| ingredient
+validation_result }o--|| recipe_version
+validation_result }o--o| recipe_step
+ai_draft_log }o--|| recipe
+legend bottom left
+  * = mandatory (NOT NULL)   PK primary key   FK foreign key   UQ unique
+  Grey entities belong to another subject area and are shown only for their key.
+endlegend
+@enduml

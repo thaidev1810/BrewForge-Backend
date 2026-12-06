@@ -32,4 +32,11 @@ public sealed class AuthController(AuthService auth) : ControllerBase
     [HttpPut("me")]
     public Task<MeResponse> UpdateMe(OwnAccountRequest request, CancellationToken cancellationToken) =>
         auth.UpdateMeAsync(request, cancellationToken);
+    /// <summary>Changes the caller's own password. Any authenticated role.</summary>
+    [HttpPost("change-password")]
+    public async Task<IActionResult> ChangePassword(ChangePasswordRequest request, CancellationToken cancellationToken)
+    {
+        await auth.ChangePasswordAsync(request, cancellationToken);
+        return NoContent();
+    }
 }

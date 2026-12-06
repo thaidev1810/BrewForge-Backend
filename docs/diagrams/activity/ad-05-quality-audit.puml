@@ -1,0 +1,34 @@
+@startuml ad-05-quality-audit
+!include _act.iuml
+title AD-05 (WF-05) Audit a branch and close the corrective action
+|#FFF4CC|Quality Auditor|
+start
+:Visit branch, choose drink\n(released version);
+:Fill checklist items,\nupload evidence photos;
+:Submit audit;
+|#FFFFFF|BrewForge|
+:Compute score and result\n(pass mark from settings);
+if ([score ≥ pass mark and\nno critical item failed]) then (yes)
+  :Audit PASSED;
+  stop
+else (no)
+  :Audit FAILED, raise\ncorrective action (OPEN);
+  :Notify branch manager\nand named staff;
+endif
+|#EDE7F6|Branch Manager|
+:Start corrective action;
+|BrewForge|
+:Action IN_PROGRESS;
+|Quality Auditor|
+if ([retraining required]) then (yes)
+  :Assign retraining course;
+  |BrewForge|
+  :Enrol named staff (→ WF-03);
+else (no)
+endif
+|Quality Auditor|
+:Verify fix and close action;
+|BrewForge|
+:Action CLOSED (final);
+stop
+@enduml

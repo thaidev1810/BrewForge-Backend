@@ -1,0 +1,5 @@
+# Optional acceleration libraries (scripts also include built-in pure Python linear algebra fallback)
+numpy>=1.26.0
+pandas>=2.2.0
+scikit-learn>=1.4.0
+

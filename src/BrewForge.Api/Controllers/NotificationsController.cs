@@ -5,8 +5,7 @@ using Microsoft.AspNetCore.Mvc;
 namespace BrewForge.Api.Controllers;
 
 /// <summary>
-/// Web Push for the caller, whatever their role. Not in the API contract:
-/// the pack records notifications and delivers none.
+/// In-app notifications and Web Push for the caller, whatever their role.
 /// </summary>
 [ApiController]
 [Route("api/v1")]

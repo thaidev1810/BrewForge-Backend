@@ -1,0 +1,94 @@
+@startuml erd-2c-logical-assessment-certification
+!include ../_style.iuml
+skinparam class {
+  BackgroundColor<<ref>> #F2F2F2
+  BorderColor<<ref>> #9AA5B1
+  FontColor<<ref>> #6B7785
+}
+title ERD-2C Logical ERD — Assessment and certification
+left to right direction
+entity "QuizAttempt" as QuizAttempt {
+  * id <<PK>>
+  --
+  * quiz_id <<FK>>
+  * enrollment_id <<FK>>
+  * attempt_no
+  * score
+  * passed
+  * answers_json
+  * attempted_at
+}
+entity "PracticalSchedule" as PracticalSchedule {
+  * id <<PK>>
+  --
+  * enrollment_id <<FK>>
+  * trainer_id <<FK>>
+  * scheduled_at
+  * location
+    note
+  * status
+  * created_at
+}
+entity "PracticalVideo" as PracticalVideo {
+  * id <<PK>>
+  --
+  * enrollment_id <<FK>>
+  * uploaded_by <<FK>>
+  * file_name
+  * content_type
+  * size_bytes
+  * sha256
+  * storage_key <<UQ>>
+  * uploaded_at
+}
+entity "PracticalEvaluation" as PracticalEvaluation {
+  * id <<PK>>
+  --
+  * enrollment_id <<FK>>
+  * evaluated_by <<FK>>
+  * checklist_json
+  * passed
+  * evaluated_at
+  * practical_video_id <<FK>>
+}
+entity "Certificate" as Certificate {
+  * id <<PK>>
+  --
+  * user_id <<FK>>
+  * course_id <<FK>>
+    recipe_version_id <<FK>>
+  * issued_at
+  * status
+    superseded_by <<FK>>
+}
+entity "AppUser" as AppUser <<ref>> {
+  * id <<PK>>
+}
+entity "Course" as Course <<ref>> {
+  * id <<PK>>
+}
+entity "Enrollment" as Enrollment <<ref>> {
+  * id <<PK>>
+}
+entity "Quiz" as Quiz <<ref>> {
+  * id <<PK>>
+}
+entity "RecipeVersion" as RecipeVersion <<ref>> {
+  * id <<PK>>
+}
+QuizAttempt }o--|| Quiz
+QuizAttempt }o--|| Enrollment
+PracticalSchedule |o--|| Enrollment
+PracticalSchedule }o--|| AppUser
+PracticalVideo }o--|| Enrollment
+PracticalEvaluation }o--|| Enrollment
+PracticalEvaluation |o--|| PracticalVideo
+Certificate }o--|| AppUser
+Certificate }o--|| Course
+Certificate }o--o| RecipeVersion
+Certificate }o--o| Certificate
+legend bottom left
+  * = mandatory (NOT NULL)   PK primary key   FK foreign key   UQ unique
+  Grey entities belong to another subject area and are shown only for their key.
+endlegend
+@enduml

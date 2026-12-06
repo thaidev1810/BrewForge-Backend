@@ -1,0 +1,193 @@
+@startuml erd-3b-physical-course-training
+!include ../_style.iuml
+skinparam class {
+  BackgroundColor<<ref>> #F2F2F2
+  BorderColor<<ref>> #9AA5B1
+  FontColor<<ref>> #6B7785
+}
+title ERD-3B Physical ERD — Course authoring and training delivery
+entity "training_regulation" as training_regulation {
+  * id : BIGINT <<PK>>
+  --
+  * course_type : VARCHAR(24) NOT NULL
+    mandatory_for_role : VARCHAR(40)
+    prerequisite_type : VARCHAR(24)
+  * due_days : INTEGER NOT NULL
+  * max_retakes : INTEGER NOT NULL
+  * min_attendance_pct : INTEGER NOT NULL
+  * effective_from : DATE NOT NULL
+  * created_by : BIGINT NOT NULL <<FK>>
+}
+entity "course" as course {
+  * id : BIGINT <<PK>>
+  --
+    recipe_version_id : BIGINT <<FK>>
+  * course_type : VARCHAR(24) NOT NULL
+  * title : VARCHAR(160) NOT NULL
+    total_duration_min : INTEGER
+  * created_by : BIGINT NOT NULL <<FK>>
+    approved_by : BIGINT <<FK>>
+  * state : VARCHAR(20) NOT NULL
+    published_at : TIMESTAMPTZ
+  ..
+  partial UNIQUE(recipe_version_id)
+}
+entity "course_module" as course_module {
+  * id : BIGINT <<PK>>
+  --
+  * course_id : BIGINT NOT NULL <<FK>>
+  * module_type : VARCHAR(32) NOT NULL
+  * module_order : INTEGER NOT NULL
+  * source : VARCHAR(12) NOT NULL
+    duration_minutes : INTEGER
+  * state : VARCHAR(16) NOT NULL
+  ..
+  UNIQUE(course_id, module_type)
+  UNIQUE(course_id, module_order)
+}
+entity "lesson" as lesson {
+  * id : BIGINT <<PK>>
+  --
+  * course_module_id : BIGINT NOT NULL <<FK>>
+  * lesson_order : INTEGER NOT NULL
+  * title : VARCHAR(160) NOT NULL
+    content : TEXT
+    media_url : VARCHAR(500)
+    recipe_step_id : BIGINT <<FK>>
+  ..
+  UNIQUE(course_module_id, lesson_order)
+}
+entity "quiz" as quiz {
+  * id : BIGINT <<PK>>
+  --
+  * course_id : BIGINT NOT NULL <<FK,UQ>>
+  * title : VARCHAR(160) NOT NULL
+  * pass_score : INTEGER NOT NULL
+  * question_count : INTEGER NOT NULL
+}
+entity "quiz_question" as quiz_question {
+  * id : BIGINT <<PK>>
+  --
+  * quiz_id : BIGINT NOT NULL <<FK>>
+  * course_module_id : BIGINT NOT NULL <<FK>>
+  * question_text : VARCHAR(500) NOT NULL
+  * options_json : JSONB NOT NULL
+  * correct_option : VARCHAR(8) NOT NULL
+}
+entity "question_bank_item" as question_bank_item {
+  * id : BIGINT <<PK>>
+  --
+  * question_type : VARCHAR(16) NOT NULL
+  * question_text : VARCHAR(500) NOT NULL
+  * options_json : JSONB NOT NULL
+  * correct_options : VARCHAR(64) NOT NULL
+    course_id : BIGINT <<FK>>
+    module_type : VARCHAR(24)
+  * created_by : BIGINT NOT NULL <<FK>>
+  * created_at : TIMESTAMPTZ NOT NULL
+}
+entity "training_class" as training_class {
+  * id : BIGINT <<PK>>
+  --
+  * course_id : BIGINT NOT NULL <<FK>>
+  * branch_id : BIGINT NOT NULL <<FK>>
+  * name : VARCHAR(120) NOT NULL
+  * start_date : DATE NOT NULL
+  * end_date : DATE NOT NULL
+  * opened_by : BIGINT NOT NULL <<FK>>
+  * state : VARCHAR(16) NOT NULL
+}
+entity "training_session" as training_session {
+  * id : BIGINT <<PK>>
+  --
+  * training_class_id : BIGINT NOT NULL <<FK>>
+  * session_no : INTEGER NOT NULL
+  * scheduled_date : DATE NOT NULL
+  * start_time : TIME NOT NULL
+  * duration_minutes : INTEGER NOT NULL
+    location : VARCHAR(120)
+  * trainer_id : BIGINT NOT NULL <<FK>>
+  ..
+  UNIQUE(training_class_id, session_no)
+}
+entity "session_module" as session_module {
+  * id : BIGINT <<PK>>
+  --
+  * session_id : BIGINT NOT NULL <<FK>>
+  * course_module_id : BIGINT NOT NULL <<FK>>
+  ..
+  UNIQUE(session_id, course_module_id)
+}
+entity "enrollment" as enrollment {
+  * id : BIGINT <<PK>>
+  --
+  * course_id : BIGINT NOT NULL <<FK>>
+    training_class_id : BIGINT <<FK>>
+  * user_id : BIGINT NOT NULL <<FK>>
+    due_date : DATE
+  * progress_percent : INTEGER NOT NULL
+  * state : VARCHAR(16) NOT NULL
+  * enrolled_at : TIMESTAMPTZ NOT NULL
+    completed_at : TIMESTAMPTZ
+  ..
+  partial UNIQUE(course_id, user_id)
+}
+entity "module_progress" as module_progress {
+  * id : BIGINT <<PK>>
+  --
+  * enrollment_id : BIGINT NOT NULL <<FK>>
+  * course_module_id : BIGINT NOT NULL <<FK>>
+    completed_at : TIMESTAMPTZ
+  ..
+  UNIQUE(enrollment_id, course_module_id)
+}
+entity "attendance" as attendance {
+  * id : BIGINT <<PK>>
+  --
+  * session_id : BIGINT NOT NULL <<FK>>
+  * enrollment_id : BIGINT NOT NULL <<FK>>
+  * status : VARCHAR(12) NOT NULL
+    note : VARCHAR(255)
+  * recorded_by : BIGINT NOT NULL <<FK>>
+  * recorded_at : TIMESTAMPTZ NOT NULL
+  ..
+  UNIQUE(session_id, enrollment_id)
+}
+entity "app_user" as app_user <<ref>> {
+  * id : BIGINT <<PK>>
+}
+entity "branch" as branch <<ref>> {
+  * id : BIGINT <<PK>>
+}
+entity "recipe_step" as recipe_step <<ref>> {
+  * id : BIGINT <<PK>>
+}
+entity "recipe_version" as recipe_version <<ref>> {
+  * id : BIGINT <<PK>>
+}
+course |o--o| recipe_version
+course_module }o--|| course
+lesson }o--|| course_module
+lesson }o--o| recipe_step
+quiz |o--|| course
+quiz_question }o--|| quiz
+quiz_question }o--|| course_module
+question_bank_item }o--o| course
+training_class }o--|| course
+training_class }o--|| branch
+training_session }o--|| training_class
+training_session }o--|| app_user
+session_module }o--|| training_session
+session_module }o--|| course_module
+enrollment }o--|| course
+enrollment }o--o| training_class
+enrollment }o--|| app_user
+module_progress }o--|| enrollment
+module_progress }o--|| course_module
+attendance }o--|| training_session
+attendance }o--|| enrollment
+legend bottom left
+  * = mandatory (NOT NULL)   PK primary key   FK foreign key   UQ unique
+  Grey entities belong to another subject area and are shown only for their key.
+endlegend
+@enduml

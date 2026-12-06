@@ -1,0 +1,177 @@
+@startuml erd-2b-logical-course-training
+!include ../_style.iuml
+skinparam class {
+  BackgroundColor<<ref>> #F2F2F2
+  BorderColor<<ref>> #9AA5B1
+  FontColor<<ref>> #6B7785
+}
+title ERD-2B Logical ERD — Course authoring and training delivery
+left to right direction
+entity "TrainingRegulation" as TrainingRegulation {
+  * id <<PK>>
+  --
+  * course_type
+    mandatory_for_role
+    prerequisite_type
+  * due_days
+  * max_retakes
+  * min_attendance_pct
+  * effective_from
+  * created_by <<FK>>
+}
+entity "Course" as Course {
+  * id <<PK>>
+  --
+    recipe_version_id <<FK>>
+  * course_type
+  * title
+    total_duration_min
+  * created_by <<FK>>
+    approved_by <<FK>>
+  * state
+    published_at
+}
+entity "CourseModule" as CourseModule {
+  * id <<PK>>
+  --
+  * course_id <<FK>>
+  * module_type
+  * module_order
+  * source
+    duration_minutes
+  * state
+}
+entity "Lesson" as Lesson {
+  * id <<PK>>
+  --
+  * course_module_id <<FK>>
+  * lesson_order
+  * title
+    content
+    media_url
+    recipe_step_id <<FK>>
+}
+entity "Quiz" as Quiz {
+  * id <<PK>>
+  --
+  * course_id <<FK,UQ>>
+  * title
+  * pass_score
+  * question_count
+}
+entity "QuizQuestion" as QuizQuestion {
+  * id <<PK>>
+  --
+  * quiz_id <<FK>>
+  * course_module_id <<FK>>
+  * question_text
+  * options_json
+  * correct_option
+}
+entity "QuestionBankItem" as QuestionBankItem {
+  * id <<PK>>
+  --
+  * question_type
+  * question_text
+  * options_json
+  * correct_options
+    course_id <<FK>>
+    module_type
+  * created_by <<FK>>
+  * created_at
+}
+entity "TrainingClass" as TrainingClass {
+  * id <<PK>>
+  --
+  * course_id <<FK>>
+  * branch_id <<FK>>
+  * name
+  * start_date
+  * end_date
+  * opened_by <<FK>>
+  * state
+}
+entity "TrainingSession" as TrainingSession {
+  * id <<PK>>
+  --
+  * training_class_id <<FK>>
+  * session_no
+  * scheduled_date
+  * start_time
+  * duration_minutes
+    location
+  * trainer_id <<FK>>
+}
+entity "SessionModule" as SessionModule {
+  * id <<PK>>
+  --
+  * session_id <<FK>>
+  * course_module_id <<FK>>
+}
+entity "Enrollment" as Enrollment {
+  * id <<PK>>
+  --
+  * course_id <<FK>>
+    training_class_id <<FK>>
+  * user_id <<FK>>
+    due_date
+  * progress_percent
+  * state
+  * enrolled_at
+    completed_at
+}
+entity "ModuleProgress" as ModuleProgress {
+  * id <<PK>>
+  --
+  * enrollment_id <<FK>>
+  * course_module_id <<FK>>
+    completed_at
+}
+entity "Attendance" as Attendance {
+  * id <<PK>>
+  --
+  * session_id <<FK>>
+  * enrollment_id <<FK>>
+  * status
+    note
+  * recorded_by <<FK>>
+  * recorded_at
+}
+entity "AppUser" as AppUser <<ref>> {
+  * id <<PK>>
+}
+entity "Branch" as Branch <<ref>> {
+  * id <<PK>>
+}
+entity "RecipeStep" as RecipeStep <<ref>> {
+  * id <<PK>>
+}
+entity "RecipeVersion" as RecipeVersion <<ref>> {
+  * id <<PK>>
+}
+Course |o--o| RecipeVersion
+CourseModule }o--|| Course
+Lesson }o--|| CourseModule
+Lesson }o--o| RecipeStep
+Quiz |o--|| Course
+QuizQuestion }o--|| Quiz
+QuizQuestion }o--|| CourseModule
+QuestionBankItem }o--o| Course
+TrainingClass }o--|| Course
+TrainingClass }o--|| Branch
+TrainingSession }o--|| TrainingClass
+TrainingSession }o--|| AppUser
+SessionModule }o--|| TrainingSession
+SessionModule }o--|| CourseModule
+Enrollment }o--|| Course
+Enrollment }o--o| TrainingClass
+Enrollment }o--|| AppUser
+ModuleProgress }o--|| Enrollment
+ModuleProgress }o--|| CourseModule
+Attendance }o--|| TrainingSession
+Attendance }o--|| Enrollment
+legend bottom left
+  * = mandatory (NOT NULL)   PK primary key   FK foreign key   UQ unique
+  Grey entities belong to another subject area and are shown only for their key.
+endlegend
+@enduml

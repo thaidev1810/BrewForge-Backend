@@ -17,7 +17,7 @@ namespace BrewForge.Api.Controllers;
 [Route("api/v1/courses")]
 public sealed class CoursesController(CourseService courses) : ControllerBase
 {
-    [HttpGet, AuthorizeRoles(RoleName.Trainer, RoleName.TrainingManager, RoleName.RdManager)]
+    [HttpGet, AuthorizeRoles(RoleName.Trainer, RoleName.TrainingManager, RoleName.RdManager, RoleName.QualityAuditor, RoleName.BranchManager)]
     public Task<PagedResult<CourseDto>> List([FromQuery] PageQuery paging, [FromQuery] string? q,
         [FromQuery] string? state, [FromQuery] string? courseType, [FromQuery] long? recipeVersionId,
         CancellationToken cancellationToken) =>
@@ -61,7 +61,7 @@ public sealed class CoursesController(CourseService courses) : ControllerBase
     public Task<QuizDto> UpdateQuiz(long id, QuizRequest request, CancellationToken cancellationToken) =>
         courses.UpdateQuizAsync(id, request, cancellationToken);
 
-    [HttpGet("{id:long}/quiz/questions"), Authorize(Policy = Policies.Trainer)]
+    [HttpGet("{id:long}/quiz/questions"), AuthorizeRoles(RoleName.Trainer, RoleName.TrainingManager)]
     public Task<IReadOnlyList<QuizQuestionDto>> ListQuestions(long id, CancellationToken cancellationToken) =>
         courses.ListQuestionsAsync(id, cancellationToken);
 
@@ -107,6 +107,15 @@ public sealed class CoursesController(CourseService courses) : ControllerBase
     [HttpPost("{id:long}/rebuild"), Authorize(Policy = Policies.Trainer)]
     public Task<CourseDetailDto> Rebuild(long id, CancellationToken cancellationToken) =>
         courses.RebuildAsync(id, cancellationToken);
+
+    [HttpPost("{id:long}/archive"), AuthorizeRoles(RoleName.TrainingManager, RoleName.Trainer)]
+    public Task<CourseDetailDto> Archive(long id, CancellationToken cancellationToken) =>
+        courses.ArchiveAsync(id, cancellationToken);
+
+    /// <summary>AI Co-Pilot: auto-populates authored lessons, checklist and 7-module quiz in DRAFT.</summary>
+    [HttpPost("{id:long}/ai-populate"), Authorize(Policy = Policies.Trainer)]
+    public Task<CourseDetailDto> AiPopulate(long id, CancellationToken cancellationToken) =>
+        courses.AiPopulateAsync(id, cancellationToken);
 }
 
 [ApiController]
@@ -199,3 +208,19 @@ public sealed class LessonMediaController(CourseService courses) : ControllerBas
     }
 }
 
+[ApiController]
+[Route("api/v1/quiz-questions")]
+[Authorize(Policy = Policies.Trainer)]
+public sealed class QuizQuestionsController(CourseService courses) : ControllerBase
+{
+    [HttpPut("{id:long}")]
+    public Task<QuizQuestionDto> Update(long id, QuizQuestionRequest request, CancellationToken cancellationToken) =>
+        courses.UpdateQuestionAsync(id, request, cancellationToken);
+
+    [HttpDelete("{id:long}")]
+    public async Task<IActionResult> Delete(long id, CancellationToken cancellationToken)
+    {
+        await courses.DeleteQuestionAsync(id, cancellationToken);
+        return NoContent();
+    }
+}

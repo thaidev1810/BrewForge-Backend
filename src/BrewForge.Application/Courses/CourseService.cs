@@ -361,6 +361,32 @@ public sealed class CourseService(IBrewForgeDbContext db, CourseRenderer rendere
         return ToDto(course, question);
     }
 
+    public async Task<QuizQuestionDto> UpdateQuestionAsync(long questionId, QuizQuestionRequest request,
+        CancellationToken cancellationToken)
+    {
+        var (course, question) = await FindQuestionAsync(questionId, cancellationToken);
+
+        var updated = course.UpdateQuizQuestion(question, request.CourseModuleId, request.QuestionText,
+            request.Options is null ? null : [.. request.Options.Select(o => new QuizOption(o.Key ?? "", o.Text ?? ""))],
+            request.CorrectOption);
+
+        db.Audit(AuditEntities.Course, () => course.Id, AuditActions.UpdateQuestion,
+            new { questionId, updated.CourseModuleId, updated.QuestionText });
+        await db.SaveChangesAsync(cancellationToken);
+        return ToDto(course, updated);
+    }
+
+    public async Task DeleteQuestionAsync(long questionId, CancellationToken cancellationToken)
+    {
+        var (course, question) = await FindQuestionAsync(questionId, cancellationToken);
+
+        course.RemoveQuizQuestion(question);
+
+        db.Audit(AuditEntities.Course, () => course.Id, AuditActions.DeleteQuestion,
+            new { questionId, question.QuestionText });
+        await db.SaveChangesAsync(cancellationToken);
+    }
+
     public async Task<IReadOnlyList<ChecklistItemDto>> SetPracticalChecklistAsync(long courseId,
         ChecklistRequest request, CancellationToken cancellationToken)
     {
@@ -460,6 +486,289 @@ public sealed class CourseService(IBrewForgeDbContext db, CourseRenderer rendere
         return await renderer.RenderAsync(course, cancellationToken);
     }
 
+    public async Task<CourseDetailDto> ArchiveAsync(long courseId, CancellationToken cancellationToken)
+    {
+        var course = await FindAsync(courseId, cancellationToken);
+        course.Archive();
+        db.Audit(AuditEntities.Course, () => course.Id, AuditActions.Archive, new { course.Title });
+        await db.SaveChangesAsync(cancellationToken);
+        return await renderer.RenderAsync(course, cancellationToken);
+    }
+
+    /// <summary>
+    /// Automatically populates authored modules, technique gate coaching prose,
+    /// practical checklist, and a 7-module quiz in DRAFT so trainers can author
+    /// complete courses rapidly with BrewForge AI Co-Pilot.
+    /// </summary>
+    public async Task<CourseDetailDto> AiPopulateAsync(long courseId, CancellationToken cancellationToken)
+    {
+        var course = await FindAsync(courseId, cancellationToken);
+        course.EnsureEditable();
+        var source = await renderer.LoadSourceAsync(course.RecipeVersionId, cancellationToken);
+
+        // 1. Ensure practical checklist is populated when bound to a recipe version
+        if (source is not null && course.PracticalChecklist().Count == 0)
+        {
+            var steps = source.Version.OrderedSteps();
+            var gateSteps = steps.Where(s => !string.IsNullOrWhiteSpace(s.TechniqueGate)).Select(s => s.Id).ToList();
+            if (gateSteps.Count == 0 && steps.Count > 0)
+            {
+                gateSteps = [.. steps.Select(s => s.Id)];
+            }
+            if (gateSteps.Count > 0)
+            {
+                course.SetPracticalChecklist(gateSteps, source.Version);
+            }
+        }
+
+        var recipeTitle = source is not null ? $"{source.Recipe.RecipeCode} · {source.Recipe.Name}" : course.Title;
+        var stepsMap = source?.Version.Steps.ToDictionary(s => s.Id);
+
+        // 2. Populate all non-generated modules (TECHNIQUE, COMMON_MISTAKES, EXCEPTION_HANDLING, or all for non-recipe courses)
+        foreach (var module in course.OrderedModules())
+        {
+            if (module.Source == ModuleSource.Generated) continue;
+
+            if (module.ModuleType == ModuleType.Technique)
+            {
+                foreach (var lesson in module.OrderedLessons())
+                {
+                    if (!lesson.HasContent)
+                    {
+                        if (lesson.RecipeStepId is { } sid && stepsMap is not null && stepsMap.TryGetValue(sid, out var step))
+                        {
+                            var prose = $"Trọng tâm thao tác bước {step.StepOrder} ({step.ActionText}): " +
+                                        $"{(string.IsNullOrWhiteSpace(step.TechniqueGate) ? "Tuân thủ đúng thứ tự, vệ sinh bề mặt và thao tác gọn gàng" : step.TechniqueGate)}. " +
+                                        $"Thời gian chuẩn: {step.DurationSeconds ?? 30} giây. Giảng viên quan sát góc rót, nhịp tay và kiểm tra cảm quan trước khi chuyển bước.";
+                            course.UpdateLesson(module, lesson, null, prose, null);
+                        }
+                        else
+                        {
+                            course.UpdateLesson(module, lesson, lesson.Title,
+                                $"Thực hành chuẩn thao tác {lesson.Title} cho {recipeTitle}. Đảm bảo đúng nhiệt độ, định lượng và vệ sinh dụng cụ.", null);
+                        }
+                    }
+                }
+
+                if (module.Lessons.Count == 0)
+                {
+                    course.AddLesson(module, $"Kỹ thuật cốt lõi - {recipeTitle}",
+                        "Hướng dẫn chi tiết tư thế đứng quầy, thứ tự chuẩn bị dụng cụ, nhịp thao tác chuẩn và điểm kiểm soát kỹ thuật (Technique Gate) khi phục vụ.", null);
+                }
+
+                if (module.DurationMinutes is null or <= 0)
+                {
+                    course.SetModuleDuration(module, 25);
+                }
+                else
+                {
+                    module.ConfirmReviewed();
+                }
+                continue;
+            }
+
+            if (module.Lessons.Count == 0)
+            {
+                foreach (var (lessonTitle, lessonBody) in BuildAiLessonsForModule(module.ModuleType, recipeTitle, source))
+                {
+                    course.AddLesson(module, lessonTitle, lessonBody, null);
+                }
+            }
+
+            if (module.DurationMinutes is null or <= 0)
+            {
+                course.SetModuleDuration(module, module.ModuleType switch
+                {
+                    ModuleType.CommonMistakes => 20,
+                    ModuleType.ExceptionHandling => 20,
+                    _ => 15,
+                });
+            }
+            else
+            {
+                module.ConfirmReviewed();
+            }
+        }
+
+        // 3. Ensure at least one question per module in the course quiz (BR-35)
+        var modulesWithQuestions = course.Quiz.Questions.Select(q => q.CourseModuleId).ToHashSet();
+        foreach (var module in course.OrderedModules())
+        {
+            if (modulesWithQuestions.Contains(module.Id)) continue;
+            var (qText, opts, correct) = BuildAiQuestionForModule(module.ModuleType, recipeTitle, source);
+            course.AddQuizQuestion(module.Id, qText, opts, correct);
+        }
+
+        db.Audit(AuditEntities.Course, () => course.Id, "AI_POPULATE",
+            new { course.Title, modules = course.Modules.Count, questions = course.Quiz.QuestionCount });
+        await db.SaveChangesAsync(cancellationToken);
+        return await renderer.RenderAsync(course, cancellationToken);
+    }
+
+    private static IReadOnlyList<(string Title, string Body)> BuildAiLessonsForModule(ModuleType type, string title,
+        CourseRenderer.Source? source)
+    {
+        var ingNames = source is null
+            ? "nguyên liệu chuẩn của quầy"
+            : string.Join(", ", source.Version.Steps
+                .SelectMany(s => s.Ingredients)
+                .Select(i => source.Ingredients.GetValueOrDefault(i.IngredientId)?.Name)
+                .Where(n => n is not null)
+                .Distinct());
+        var equipNames = source is null
+            ? "thiết bị pha chế tiêu chuẩn"
+            : string.Join(", ", source.Version.Steps
+                .Select(s => s.EquipmentClass)
+                .Where(e => e is not null)
+                .Distinct());
+        if (string.IsNullOrWhiteSpace(equipNames)) equipNames = "dụng cụ pha chế thủ công";
+
+        return type switch
+        {
+            ModuleType.CommonMistakes =>
+            [
+                ($"Lỗi định lượng & nhiệt độ thường gặp ({title})",
+                 $"1. Sai lệch định lượng khi sử dụng {equipNames}: luôn cân/đong đúng ngưỡng chuẩn của nhà sản xuất để giữ cân bằng vị.\n" +
+                 $"2. Dùng sai nhiệt độ nước hoặc đánh sữa quá 68°C làm cháy đạm, mất vị ngọt tự nhiên.\n" +
+                 $"3. Bỏ qua bước tráng dụng cụ khiến nhiệt độ phục vụ giảm nhanh và ảnh hưởng mùi hương của {ingNames}."),
+                ($"Nhận diện sai lệch cảm quan & cách phòng ngừa ({title})",
+                 $"1. Kiểm tra màu sắc, độ trong/đục, lớp crema hoặc bọt trước khi trao ly cho khách.\n" +
+                 $"2. Tuyệt đối tuân thủ quy tắc hạn sử dụng sau mở nắp/ủ (BR-11) đối với {ingNames}.\n" +
+                 $"3. Ghi nhận nhanh lô nguyên liệu nghi vấn và tách riêng ngay khi phát hiện mùi lạ."),
+            ],
+            ModuleType.ExceptionHandling =>
+            [
+                ($"Xử lý sự cố thiết bị & hết nguyên liệu ({title})",
+                 $"1. Nếu {equipNames} báo lỗi áp suất hoặc nhiệt độ: dừng phục vụ ngay, chuyển sang máy dự phòng hoặc báo Quản lý chi nhánh.\n" +
+                 $"2. Nếu nguyên liệu ngắn hạn ({ingNames}) vừa chạm ngưỡng hết hạn BR-11: hủy bỏ theo phiếu hao hụt và ủ/nấu mẻ mới đúng SOP.\n" +
+                 $"3. Không tự ý thay đổi tỷ lệ thay thế nguyên liệu khi chưa có hướng dẫn R&D."),
+                ($"Quy trình pha lại & phản hồi khách hàng tại quầy ({title})",
+                 $"1. Khi khách phản hồi vị nhạt, quá ngọt hoặc nguội: lắng nghe lịch sự, xin phép thu hồi ly cũ để kiểm tra nguyên nhân.\n" +
+                 $"2. Pha mới hoàn toàn theo đúng công thức chuẩn trong thời gian ưu tiên (< 3 phút).\n" +
+                 $"3. Ghi nhận sự cố vào nhật ký ca để cải thiện chất lượng đồng nhất giữa các ca làm việc."),
+            ],
+            ModuleType.ProductOverview =>
+            [
+                ($"Tổng quan tiêu chuẩn chất lượng - {title}",
+                 $"Giới thiệu mục tiêu đào tạo, đối tượng áp dụng và tiêu chuẩn vận hành đồng nhất trên toàn hệ thống chi nhánh BrewForge."),
+            ],
+            ModuleType.Ingredients =>
+            [
+                ($"Kiểm soát nguyên liệu & hạn sử dụng (BR-11)",
+                 $"Nguyên tắc FIFO/FEFO, kiểm tra tem nhãn ngày giờ mở nắp/ủ, bảo quản đúng dải nhiệt độ kho mát (2-6°C) và kho khô (18-24°C)."),
+            ],
+            ModuleType.Equipment =>
+            [
+                ($"Vận hành an toàn & hiệu chuẩn thiết bị (BR-10)",
+                 $"Kiểm tra áp suất, nhiệt độ, dải định lượng Min-Max chuẩn trước khi vào ca và quy trình vệ sinh backflush cuối ngày."),
+            ],
+            _ =>
+            [
+                ($"Quy trình thực hành chuẩn - {title}",
+                 $"Thực hiện tuần tự từng bước theo bảng kiểm (Checklist) đảm bảo tốc độ phục vụ, vệ sinh an toàn thực phẩm và độ ổn định hương vị."),
+            ],
+        };
+    }
+
+    private static (string Question, IReadOnlyList<QuizOption> Options, string Correct) BuildAiQuestionForModule(
+        ModuleType type, string title, CourseRenderer.Source? source)
+    {
+        var steps = source?.Version.OrderedSteps() ?? [];
+        var firstIng = source is not null
+            ? steps.SelectMany(s => s.Ingredients)
+                .Select(i => source.Ingredients.GetValueOrDefault(i.IngredientId))
+                .FirstOrDefault(i => i is not null)
+            : null;
+        var firstEquip = steps.Select(s => s.EquipmentClass).FirstOrDefault(e => e is not null);
+
+        return type switch
+        {
+            ModuleType.ProductOverview => (
+                $"Mục tiêu cốt lõi của khóa học '{title}' theo tiêu chuẩn BrewForge là gì?",
+                [
+                    new("A", "Đảm bảo 100% ly đồ uống tại mọi chi nhánh đồng nhất theo phiên bản công thức đã phát hành"),
+                    new("B", "Cho phép mỗi Barista tự do sáng tạo định lượng riêng theo sở thích"),
+                    new("C", "Bỏ qua quy trình kiểm định để tăng tốc độ ra món tối đa"),
+                    new("D", "Chỉ áp dụng công thức chuẩn cho khách hàng mua mang đi"),
+                ],
+                "A"),
+            ModuleType.Ingredients => (
+                firstIng is not null
+                    ? $"Theo quy tắc kiểm soát hạn sử dụng (BR-11), nguyên liệu '{firstIng.Name}' ({firstIng.IngredientCode}) có thời hạn sử dụng sau khi mở/pha là bao lâu?"
+                    : $"Theo quy tắc BR-11 của BrewForge, Barista phải làm gì với nguyên liệu đã hết thời hạn sử dụng sau khi mở/ủ?",
+                firstIng is not null
+                    ? [
+                        new("A", $"Tối đa {firstIng.ShelfLifeHours} giờ kể từ lúc mở/pha; quá hạn phải hủy bỏ"),
+                        new("B", "Không giới hạn thời gian nếu vẫn để trong tủ đông"),
+                        new("C", "Luôn dùng được trong 7 ngày liên tiếp"),
+                        new("D", "Chỉ cần kiểm tra bằng mắt thường trước khi dùng"),
+                    ]
+                    : [
+                        new("A", "Lập tức ngưng sử dụng, hủy bỏ theo quy định và chuẩn bị mẻ mới"),
+                        new("B", "Pha loãng với nước sôi để khử khuẩn rồi tiếp tục dùng"),
+                        new("C", "Giữ lại đến cuối tuần mới xử lý"),
+                        new("D", "Dùng cho các món có đá để giảm mùi"),
+                    ],
+                "A"),
+            ModuleType.Equipment => (
+                firstEquip is not null
+                    ? $"Khi vận hành thiết bị '{firstEquip}' trong bài '{title}', nguyên tắc BR-10 yêu cầu điều gì?"
+                    : $"Quy tắc BR-10 về thiết bị tiêu chuẩn tại quầy pha chế quy định điều gì?",
+                [
+                    new("A", "Định lượng đưa qua thiết bị phải nằm đúng trong dải Min - Max chuẩn của thiết bị"),
+                    new("B", "Có thể nhồi vượt mức Max miễn là máy không báo lỗi"),
+                    new("C", "Không cần hiệu chuẩn thiết bị nếu đã vệ sinh cuối ca trước"),
+                    new("D", "Tăng gấp đôi nhiệt độ để rút ngắn thời gian chiết xuất"),
+                ],
+                "A"),
+            ModuleType.Sop => (
+                steps.Count > 0
+                    ? $"Trong quy trình chuẩn của '{title}', bước đầu tiên Barista cần thực hiện là gì?"
+                    : $"Khi thực hiện quy trình SOP tại quầy pha chế, yêu cầu nào sau đây là bắt buộc?",
+                steps.Count > 0
+                    ? [
+                        new("A", $"Thực hiện đúng thao tác '{steps[0].ActionText}' theo đúng thứ tự phụ thuộc"),
+                        new("B", "Bỏ qua bước chuẩn bị và trộn tất cả nguyên liệu cùng lúc"),
+                        new("C", "Thực hiện bước trang trí trước khi chiết xuất cốt trà/cà phê"),
+                        new("D", "Không cần bấm giờ chiết xuất nếu quán đang đông khách"),
+                    ]
+                    : [
+                        new("A", "Tuân thủ tuần tự từng bước đã ban hành và không đảo ngược phụ thuộc"),
+                        new("B", "Gộp tất cả các bước thành một thao tác duy nhất"),
+                        new("C", "Tùy ý thay đổi thời gian ủ nếu thấy cần thiết"),
+                        new("D", "Chỉ làm đúng quy trình khi có Kiểm định viên giám sát"),
+                    ],
+                "A"),
+            ModuleType.Technique => (
+                $"Trong module Kỹ thuật (Technique) của '{title}', yếu tố 'Technique Gate' dùng để làm gì?",
+                [
+                    new("A", "Điểm kiểm soát thao tác thủ công quan trọng mà giảng viên phải quan sát xác nhận"),
+                    new("B", "Mã giảm giá dành riêng cho khách hàng thân thiết"),
+                    new("C", "Tên gọi của phần mềm xuất hóa đơn POS"),
+                    new("D", "Kho lưu trữ nguyên liệu dự phòng của chi nhánh"),
+                ],
+                "A"),
+            ModuleType.CommonMistakes => (
+                $"Nếu phát hiện ly đồ uống thành phẩm trong '{title}' bị mất cân bằng vị hoặc sai nhiệt độ chuẩn, Barista phải xử lý ra sao?",
+                [
+                    new("A", "Không phục vụ ly lỗi, kiểm tra lại thao tác/nhiệt độ và pha lại đúng chuẩn"),
+                    new("B", "Thêm nhiều đường hoặc đá hơn để che bớt vị gắt"),
+                    new("C", "Vẫn phục vụ khách nếu hình thức bên ngoài trông bình thường"),
+                    new("D", "Chờ quản lý chi nhánh về mới xử lý vào cuối ngày"),
+                ],
+                "A"),
+            _ => (
+                $"Khi thiết bị gặp sự cố hoặc nguyên liệu chính của '{title}' hết hạn giữa ca bán hàng, hành động đúng theo SOP xử lý ngoại lệ là gì?",
+                [
+                    new("A", "Ngưng sử dụng nguyên liệu/máy lỗi ngay, thông báo quản lý và tuân thủ quy trình thay thế chuẩn"),
+                    new("B", "Tự ý đổi sang loại nguyên liệu khác có sẵn trong kho"),
+                    new("C", "Tiếp tục dùng nguyên liệu quá hạn thêm 2 giờ để tránh lãng phí"),
+                    new("D", "Tắt cảnh báo trên thiết bị và tiếp tục chiết xuất bình thường"),
+                ],
+                "A"),
+        };
+    }
+
     // ---------------------------------------------------------------- loading
 
     internal static IQueryable<Course> WithContent(IQueryable<Course> courses) =>
@@ -488,6 +797,15 @@ public sealed class CourseService(IBrewForgeDbContext db, CourseRenderer rendere
             ?? throw DomainException.NotFound("Lesson", lessonId);
         var module = course.Modules.Single(m => m.Lessons.Any(l => l.Id == lessonId));
         return (course, module, module.Lessons.Single(l => l.Id == lessonId));
+    }
+
+    private async Task<(Course Course, QuizQuestion Question)> FindQuestionAsync(long questionId,
+        CancellationToken cancellationToken)
+    {
+        var course = await WithContent(db.Courses)
+            .SingleOrDefaultAsync(c => c.Quiz.Questions.Any(q => q.Id == questionId), cancellationToken)
+            ?? throw DomainException.NotFound("Quiz question", questionId);
+        return (course, course.Quiz.Questions.Single(q => q.Id == questionId));
     }
 
     private async Task<RecipeVersion> BoundVersionAsync(Course course, CancellationToken cancellationToken) =>

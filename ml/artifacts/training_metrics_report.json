@@ -1,0 +1,70 @@
+{
+  "modelName": "BrewForge-FinOpt-v2.1",
+  "trainedAt": "2026-11-17T03:15:09.113878+00:00",
+  "dataset": {
+    "totalRows": 3240,
+    "trainRows": 2580,
+    "testRows": 660,
+    "branches": [
+      "B01",
+      "B02",
+      "B03"
+    ],
+    "recipes": [
+      "R01",
+      "R02",
+      "R03",
+      "R04",
+      "R05",
+      "R06",
+      "R07",
+      "R08",
+      "R09",
+      "R10"
+    ]
+  },
+  "evaluationMetrics": {
+    "demandPredictor": {
+      "train": {
+        "r2": 0.9177,
+        "mae": 5.1401,
+        "rmse": 6.6598,
+        "mapePct": 8.75
+      },
+      "test": {
+        "r2": 0.909,
+        "mae": 5.617,
+        "rmse": 7.4726,
+        "mapePct": 8.46
+      }
+    },
+    "spoilageWastePredictor": {
+      "train": {
+        "r2": 0.7409,
+        "mae": 0.3199,
+        "rmse": 0.3823,
+        "mapePct": 20.23
+      },
+      "test": {
+        "r2": 0.7526,
+        "mae": 0.3086,
+        "rmse": 0.3666,
+        "mapePct": 19.61
+      }
+    },
+    "cashflowForecaster": {
+      "train": {
+        "r2": 0.9931,
+        "mae": 0.043,
+        "rmse": 0.0512,
+        "mapePct": 3.07
+      },
+      "test": {
+        "r2": 0.994,
+        "mae": 0.0424,
+        "rmse": 0.0514,
+        "mapePct": 2.74
+      }
+    }
+  }
+}

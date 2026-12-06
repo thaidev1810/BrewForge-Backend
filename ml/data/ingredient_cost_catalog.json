@@ -1,0 +1,432 @@
+{
+  "generatedAt": "2026-11-17T03:15:08.912257+00:00",
+  "currency": "VND",
+  "packagingCostPerCupVnd": 1850.0,
+  "laborCostPerActiveSecondVnd": 22.0,
+  "equipmentUtilityPerCupVnd": 650.0,
+  "ingredients": {
+    "ING-OOLONG": {
+      "name": "Oolong tea leaf",
+      "unit": "g",
+      "unitCostVnd": 360.0,
+      "shelfLifeHours": 8,
+      "spoilageRisk": "MEDIUM"
+    },
+    "ING-BLACKTEA": {
+      "name": "Assam black tea leaf",
+      "unit": "g",
+      "unitCostVnd": 280.0,
+      "shelfLifeHours": 8,
+      "spoilageRisk": "MEDIUM"
+    },
+    "ING-JASMINE": {
+      "name": "Jasmine green tea leaf",
+      "unit": "g",
+      "unitCostVnd": 310.0,
+      "shelfLifeHours": 6,
+      "spoilageRisk": "MEDIUM"
+    },
+    "ING-MATCHA": {
+      "name": "Matcha powder",
+      "unit": "g",
+      "unitCostVnd": 1450.0,
+      "shelfLifeHours": 4,
+      "spoilageRisk": "HIGH"
+    },
+    "ING-ESPBEAN": {
+      "name": "Espresso blend coffee bean",
+      "unit": "g",
+      "unitCostVnd": 420.0,
+      "shelfLifeHours": 72,
+      "spoilageRisk": "LOW"
+    },
+    "ING-PHIN": {
+      "name": "Robusta ground coffee for phin",
+      "unit": "g",
+      "unitCostVnd": 290.0,
+      "shelfLifeHours": 24,
+      "spoilageRisk": "LOW"
+    },
+    "ING-WATER": {
+      "name": "Filtered water",
+      "unit": "ml",
+      "unitCostVnd": 1.2,
+      "shelfLifeHours": 24,
+      "spoilageRisk": "LOW"
+    },
+    "ING-MILK": {
+      "name": "Fresh milk",
+      "unit": "ml",
+      "unitCostVnd": 36.0,
+      "shelfLifeHours": 4,
+      "spoilageRisk": "HIGH"
+    },
+    "ING-MILKBASE": {
+      "name": "Milk tea base",
+      "unit": "ml",
+      "unitCostVnd": 42.0,
+      "shelfLifeHours": 8,
+      "spoilageRisk": "MEDIUM"
+    },
+    "ING-CONDENSED": {
+      "name": "Sweetened condensed milk",
+      "unit": "ml",
+      "unitCostVnd": 58.0,
+      "shelfLifeHours": 48,
+      "spoilageRisk": "LOW"
+    },
+    "ING-CREAM": {
+      "name": "Whipping cream",
+      "unit": "ml",
+      "unitCostVnd": 88.0,
+      "shelfLifeHours": 4,
+      "spoilageRisk": "HIGH"
+    },
+    "ING-SYRUP": {
+      "name": "Cane sugar syrup",
+      "unit": "ml",
+      "unitCostVnd": 24.0,
+      "shelfLifeHours": 72,
+      "spoilageRisk": "LOW"
+    },
+    "ING-TAPIOCA": {
+      "name": "Cooked tapioca pearl",
+      "unit": "g",
+      "unitCostVnd": 52.0,
+      "shelfLifeHours": 4,
+      "spoilageRisk": "HIGH"
+    },
+    "ING-ICE": {
+      "name": "Ice cube",
+      "unit": "g",
+      "unitCostVnd": 2.5,
+      "shelfLifeHours": 2,
+      "spoilageRisk": "HIGH"
+    },
+    "ING-PEACH": {
+      "name": "Canned peach slice",
+      "unit": "pcs",
+      "unitCostVnd": 2150.0,
+      "shelfLifeHours": 24,
+      "spoilageRisk": "LOW"
+    },
+    "ING-LEMONGRASS": {
+      "name": "Lemongrass stalk",
+      "unit": "pcs",
+      "unitCostVnd": 1100.0,
+      "shelfLifeHours": 12,
+      "spoilageRisk": "MEDIUM"
+    }
+  },
+  "branches": {
+    "B01": {
+      "name": "BrewForge Nguyễn Huệ",
+      "trafficMultiplier": 1.38,
+      "dailyFixedOverheadVnd": 6800000.0,
+      "certifiedStaffRatio": 0.92,
+      "avgBatchPrepPerDay": 4
+    },
+    "B02": {
+      "name": "BrewForge Thảo Điền",
+      "trafficMultiplier": 1.12,
+      "dailyFixedOverheadVnd": 4900000.0,
+      "certifiedStaffRatio": 0.85,
+      "avgBatchPrepPerDay": 3
+    },
+    "B03": {
+      "name": "BrewForge Phú Mỹ Hưng",
+      "trafficMultiplier": 0.88,
+      "dailyFixedOverheadVnd": 4200000.0,
+      "certifiedStaffRatio": 0.72,
+      "avgBatchPrepPerDay": 2
+    }
+  },
+  "recipes": {
+    "R01": {
+      "name": "Trà sữa Oolong",
+      "category": "TEA",
+      "sellingPriceVnd": 55000.0,
+      "baseDemand": 54,
+      "activePrepSeconds": 115,
+      "minShelfLifeHours": 4,
+      "bom": [
+        [
+          "ING-OOLONG",
+          18
+        ],
+        [
+          "ING-WATER",
+          300
+        ],
+        [
+          "ING-MILKBASE",
+          120
+        ],
+        [
+          "ING-SYRUP",
+          20
+        ],
+        [
+          "ING-ICE",
+          150
+        ],
+        [
+          "ING-TAPIOCA",
+          50
+        ]
+      ],
+      "bomCostPerCupVnd": 17835.0
+    },
+    "R02": {
+      "name": "Trà đào cam sả",
+      "category": "TEA",
+      "sellingPriceVnd": 52000.0,
+      "baseDemand": 61,
+      "activePrepSeconds": 110,
+      "minShelfLifeHours": 8,
+      "bom": [
+        [
+          "ING-BLACKTEA",
+          20
+        ],
+        [
+          "ING-WATER",
+          350
+        ],
+        [
+          "ING-LEMONGRASS",
+          2
+        ],
+        [
+          "ING-SYRUP",
+          30
+        ],
+        [
+          "ING-ICE",
+          180
+        ],
+        [
+          "ING-PEACH",
+          3
+        ]
+      ],
+      "bomCostPerCupVnd": 18340.0
+    },
+    "R03": {
+      "name": "Trà sữa hoa lài",
+      "category": "TEA",
+      "sellingPriceVnd": 49000.0,
+      "baseDemand": 42,
+      "activePrepSeconds": 85,
+      "minShelfLifeHours": 6,
+      "bom": [
+        [
+          "ING-JASMINE",
+          16
+        ],
+        [
+          "ING-WATER",
+          300
+        ],
+        [
+          "ING-MILKBASE",
+          100
+        ],
+        [
+          "ING-SYRUP",
+          15
+        ],
+        [
+          "ING-ICE",
+          150
+        ]
+      ],
+      "bomCostPerCupVnd": 12755.0
+    },
+    "R04": {
+      "name": "Matcha latte nóng",
+      "category": "TEA",
+      "sellingPriceVnd": 59000.0,
+      "baseDemand": 36,
+      "activePrepSeconds": 105,
+      "minShelfLifeHours": 4,
+      "bom": [
+        [
+          "ING-MATCHA",
+          4
+        ],
+        [
+          "ING-WATER",
+          60
+        ],
+        [
+          "ING-MILK",
+          200
+        ]
+      ],
+      "bomCostPerCupVnd": 15572.0
+    },
+    "R05": {
+      "name": "Espresso",
+      "category": "COFFEE",
+      "sellingPriceVnd": 39000.0,
+      "baseDemand": 48,
+      "activePrepSeconds": 43,
+      "minShelfLifeHours": 24,
+      "bom": [
+        [
+          "ING-ESPBEAN",
+          18
+        ],
+        [
+          "ING-WATER",
+          40
+        ]
+      ],
+      "bomCostPerCupVnd": 10108.0
+    },
+    "R06": {
+      "name": "Cà phê latte",
+      "category": "COFFEE",
+      "sellingPriceVnd": 54000.0,
+      "baseDemand": 52,
+      "activePrepSeconds": 103,
+      "minShelfLifeHours": 4,
+      "bom": [
+        [
+          "ING-ESPBEAN",
+          18
+        ],
+        [
+          "ING-WATER",
+          40
+        ],
+        [
+          "ING-MILK",
+          220
+        ]
+      ],
+      "bomCostPerCupVnd": 18028.0
+    },
+    "R07": {
+      "name": "Cà phê sữa đá",
+      "category": "COFFEE",
+      "sellingPriceVnd": 42000.0,
+      "baseDemand": 74,
+      "activePrepSeconds": 75,
+      "minShelfLifeHours": 24,
+      "bom": [
+        [
+          "ING-CONDENSED",
+          30
+        ],
+        [
+          "ING-PHIN",
+          22
+        ],
+        [
+          "ING-WATER",
+          90
+        ],
+        [
+          "ING-ICE",
+          120
+        ]
+      ],
+      "bomCostPerCupVnd": 11028.0
+    },
+    "R08": {
+      "name": "Bạc xỉu",
+      "category": "COFFEE",
+      "sellingPriceVnd": 45000.0,
+      "baseDemand": 58,
+      "activePrepSeconds": 80,
+      "minShelfLifeHours": 4,
+      "bom": [
+        [
+          "ING-CONDENSED",
+          35
+        ],
+        [
+          "ING-MILK",
+          80
+        ],
+        [
+          "ING-PHIN",
+          18
+        ],
+        [
+          "ING-WATER",
+          60
+        ],
+        [
+          "ING-ICE",
+          120
+        ]
+      ],
+      "bomCostPerCupVnd": 13002.0
+    },
+    "R09": {
+      "name": "Cold brew cam sả",
+      "category": "COFFEE",
+      "sellingPriceVnd": 58000.0,
+      "baseDemand": 28,
+      "activePrepSeconds": 95,
+      "minShelfLifeHours": 12,
+      "bom": [
+        [
+          "ING-PHIN",
+          60
+        ],
+        [
+          "ING-WATER",
+          600
+        ],
+        [
+          "ING-SYRUP",
+          20
+        ],
+        [
+          "ING-LEMONGRASS",
+          1
+        ],
+        [
+          "ING-ICE",
+          150
+        ]
+      ],
+      "bomCostPerCupVnd": 22575.0
+    },
+    "R10": {
+      "name": "Matcha đá xay",
+      "category": "OTHER",
+      "sellingPriceVnd": 64000.0,
+      "baseDemand": 39,
+      "activePrepSeconds": 60,
+      "minShelfLifeHours": 4,
+      "bom": [
+        [
+          "ING-MILK",
+          150
+        ],
+        [
+          "ING-MATCHA",
+          5
+        ],
+        [
+          "ING-SYRUP",
+          25
+        ],
+        [
+          "ING-ICE",
+          200
+        ],
+        [
+          "ING-CREAM",
+          30
+        ]
+      ],
+      "bomCostPerCupVnd": 18890.0
+    }
+  }
+}

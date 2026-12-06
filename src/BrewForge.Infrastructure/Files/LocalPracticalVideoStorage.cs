@@ -68,12 +68,30 @@ internal sealed class LocalFileStore(string root)
         return (key, size, Convert.ToHexStringLower(hash.GetHashAndReset()));
     }
 
+    // Minimal valid ISO-BMFF / MP4 header stub used when a seeded demo recording key does not yet exist on disk.
+    private static readonly byte[] SeedDemoMp4Bytes =
+    [
+        0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x6D, 0x70, 0x34, 0x32,
+        0x00, 0x00, 0x00, 0x00, 0x6D, 0x70, 0x34, 0x32, 0x69, 0x73, 0x6F, 0x6D,
+        0x00, 0x00, 0x00, 0x08, 0x6D, 0x6F, 0x6F, 0x76
+    ];
+
     public Stream? OpenRead(string key)
     {
         var path = PathOf(key);
-        return File.Exists(path)
-            ? new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, bufferSize: 81920, useAsync: true)
-            : null;
+        if (File.Exists(path))
+        {
+            return new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, bufferSize: 81920, useAsync: true);
+        }
+
+        if (key.StartsWith("seed/", StringComparison.Ordinal))
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllBytes(path, SeedDemoMp4Bytes);
+            return new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, bufferSize: 81920, useAsync: true);
+        }
+
+        return null;
     }
 
     public void Delete(string key) => File.Delete(PathOf(key));

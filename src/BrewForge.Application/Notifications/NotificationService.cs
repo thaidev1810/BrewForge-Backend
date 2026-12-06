@@ -69,12 +69,16 @@ public sealed record PushConfigDto(bool Enabled, string? PublicKey);
 /// <param name="ReferenceType">BE-05: what to open (<see cref="NotificationReference"/>); null when nothing.</param>
 /// <param name="ReferenceId">The id of that row.</param>
 /// <param name="Context">Every id the notification was raised with, e.g. <c>{ branchId, recipeId, recipeVersionId }</c>.</param>
+/// <param name="EmailStatus">Delivery by e-mail; with <paramref name="PushStatus"/> and <paramref name="ProcessedAt"/>, what the web app shows beside each notification.</param>
 public sealed record NotificationDto(long Id, string Subject, string Message, DateTimeOffset CreatedAt,
-    DateTimeOffset? ReadAt, bool Read, string? ReferenceType, long? ReferenceId, JsonElement? Context)
+    DateTimeOffset? ReadAt, bool Read, string? ReferenceType, long? ReferenceId, JsonElement? Context,
+    DeliveryStatus EmailStatus = DeliveryStatus.Pending, DeliveryStatus PushStatus = DeliveryStatus.Pending,
+    DateTimeOffset? ProcessedAt = null)
 {
     public static NotificationDto From(Notification n) =>
         new(n.Id, n.Subject, n.Message, n.CreatedAt, n.ReadAt, n.ReadAt is not null, n.ReferenceType, n.ReferenceId,
-            n.ContextJson is null ? null : JsonSerializer.Deserialize<JsonElement>(n.ContextJson));
+            n.ContextJson is null ? null : JsonSerializer.Deserialize<JsonElement>(n.ContextJson),
+            n.EmailStatus, n.PushStatus, n.ProcessedAt);
 }
 
 public sealed record UnreadCountDto(int Count);

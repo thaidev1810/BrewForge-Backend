@@ -1,0 +1,35 @@
+@startuml ad-02-course-publish
+!include _act.iuml
+title AD-02 (WF-02) Build and publish a training course
+|#E3F1E6|Trainer|
+start
+:Choose a released recipe version;
+|#FFFFFF|BrewForge|
+:Create course with 7 modules;
+:Generate SOP, ingredient and\nequipment modules from version;
+|Trainer|
+:Write authored modules\n(overview, technique, mistakes, exceptions);
+:Build quiz (from question bank)\nand practical checklist;
+:Submit course;
+|BrewForge|
+if ([empty module or no quiz question]) then (yes)
+  :Refuse submission;
+  end
+else (no)
+  :Course PENDING_APPROVAL;
+endif
+|#E8EDF3|Training Manager|
+:Review course;
+if (Approve?) then (yes)
+  |BrewForge|
+  :Course PUBLISHED;
+  :Notify trainers;
+  stop
+else (no)
+  |Training Manager|
+  :Return with comments;
+  |BrewForge|
+  :Course back to DRAFT;
+  end
+endif
+@enduml

@@ -117,7 +117,9 @@ public sealed class SalesService(IBrewForgeDbContext db, LaunchHistory launchHis
             .Check(request.TradingDate is not null, "tradingDate", "is required")
             .Check(request.CupsSold is not null, "cupsSold", "is required")
             .ThrowIfAny();
-        var (branchId, recipeId, tradingDate) = (request.BranchId!.Value, request.RecipeId!.Value, request.TradingDate!.Value);
+        var rawBranchId = request.BranchId!.Value;
+        var branchId = rawBranchId > 0 ? rawBranchId : (currentUser.BranchId ?? rawBranchId);
+        var (recipeId, tradingDate) = (request.RecipeId!.Value, request.TradingDate!.Value);
         EnsureOwnBranch(branchId);
         if (!await db.Recipes.AnyAsync(r => r.Id == recipeId, cancellationToken))
         {
