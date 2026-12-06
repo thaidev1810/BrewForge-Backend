@@ -9,6 +9,40 @@ public sealed class WorkshopApiTests(BrewForgeApiFactory factory)
 {
     private const string Root = "/api/v1/workshops";
     [Fact]
+    public async Task Unscheduled_draft_can_be_cancelled_without_inventing_times_or_reopening_it()
+    {
+        using var trainer = await factory.ClientForAsync(TestUsers.Trainer);
+        using var manager = await factory.ClientForAsync(TestUsers.BranchManager);
+        using var tm = await factory.ClientForAsync(TestUsers.TrainingManager);
+        var courseId = (await factory.NewCourseAsync()).Id();
+        var requirement = await (await trainer.PostAsJsonAsync($"{Root}/courses/{courseId}/requirements", new
+        {
+            name = "Cancel an unscheduled draft", skill = "Dose", durationMinutes = 30,
+            mandatory = true, passCriteria = "Dose correctly", criticalSkills = new[] { "Dose" },
+        })).ShouldBeAsync(HttpStatusCode.OK);
+        var created = await (await manager.PostAsJsonAsync(Root, new
+        {
+            requirementId = requirement.Id(), branchId = await factory.BranchIdAsync("B01"),
+            timeZone = "Asia/Ho_Chi_Minh", room = "", address = "", capacity = 12, draft = true,
+        })).ShouldBeAsync(HttpStatusCode.OK);
+        var id = created.Id();
+        await (await manager.PostAsJsonAsync($"{Root}/{id}/cancel", new { accept = false, reason = "Draft no longer required" }))
+            .ShouldBeAsync(HttpStatusCode.NoContent);
+        var list = await (await manager.GetAsync(Root)).ShouldBeAsync(HttpStatusCode.OK);
+        var saved = list.EnumerateArray().Single(w => w.GetProperty("session").Id() == id);
+        Assert.Equal("CANCELLED", saved.GetProperty("session").GetProperty("state").GetString());
+        Assert.Equal(JsonValueKind.Null, saved.GetProperty("session").GetProperty("startsAt").ValueKind);
+        Assert.Equal(JsonValueKind.Null, saved.GetProperty("session").GetProperty("endsAt").ValueKind);
+        Assert.Empty(saved.GetProperty("participants").EnumerateArray());
+        await (await tm.PostAsJsonAsync($"{Root}/{id}/assign", new { trainerId = await factory.UserIdAsync(TestUsers.Trainer) }))
+            .ShouldBeAsync(HttpStatusCode.Conflict);
+        await (await manager.PutAsJsonAsync($"{Root}/{id}", new
+        {
+            requirementId = requirement.Id(), branchId = await factory.BranchIdAsync("B01"),
+            timeZone = "Asia/Ho_Chi_Minh", room = "", address = "", capacity = 12, draft = true,
+        })).ShouldBeAsync(HttpStatusCode.Conflict);
+    }
+    [Fact]
     public async Task W05_Pending_excused_cancelled_wrong_program_capacity_and_trainer_conflicts_stay_distinct()
     {
         using var trainer=await factory.ClientForAsync(TestUsers.Trainer);

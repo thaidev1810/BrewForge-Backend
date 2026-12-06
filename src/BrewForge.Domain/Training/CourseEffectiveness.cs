@@ -69,6 +69,14 @@ public static class CourseEffectiveness
                                          && DateOnly.FromDateTime(completedAt.UtcDateTime) <= e.DueDate), judged.Count);
     }
 
+    public static decimal? OnTimeRate(IEnumerable<Enrollment> enrollments, DateTimeOffset now)
+    {
+        var judged = enrollments.Where(e => e.State != EnrollmentState.Closed && e.DueExclusiveAt is { } end
+            && (e.State == EnrollmentState.Passed || now >= end)).ToList();
+        return Percent(judged.Count(e => e.State == EnrollmentState.Passed && e.CompletedAt is { } completed
+            && e.DueExclusiveAt is { } end && completed < end), judged.Count);
+    }
+
     /// <summary>The average number of days from assignment to certification, over the enrolments that were passed.</summary>
     public static decimal? AverageDaysToCertification(IEnumerable<(DateTimeOffset EnrolledAt, DateTimeOffset? CompletedAt)> passed)
     {

@@ -131,7 +131,7 @@ public sealed class AssessmentService(IBrewForgeDbContext db, CourseService cour
         var enrollment = await learning.FindAsync(enrollmentId, ownerOnly: false, cancellationToken);
         var course = await db.Courses.AsNoTracking().Include(c => c.Quiz)
             .SingleAsync(c => c.Id == enrollment.CourseId, cancellationToken);
-        var rules = await evaluator.RulesAsync(course.CourseType, enrollment.EnrolledOn, cancellationToken);
+        var rules = enrollment.AppliedRules;
 
         return
         [

@@ -190,6 +190,67 @@ public sealed class Enrollment
     public EnrollmentState State { get; private set; } = EnrollmentState.Assigned;
     public DateTimeOffset EnrolledAt { get; private set; }
     public DateTimeOffset? CompletedAt { get; private set; }
+    public string PolicyTimeZone { get; private set; } = TrainingCalendar.LegacyTimeZone;
+    public DateOnly PolicyAssignedOn { get; private set; }
+    public long? PolicyRegulationId { get; private set; }
+    public int PolicyDueDays { get; private set; } = TrainingRules.Default.DueDays;
+    public int PolicyMaxRetakes { get; private set; } = TrainingRules.Default.MaxRetakes;
+    public int PolicyMinAttendancePct { get; private set; } = TrainingRules.Default.MinAttendancePct;
+    public string PolicyProvenance { get; private set; } = "LEGACY_UNVERIFIED";
+    public string PolicyReconciliationStatus { get; private set; } = "REQUIRED";
+    public int? TransitionReconstructedDueDays { get; private set; }
+    public DateTimeOffset? TransitionCycleStartedAt { get; private set; }
+    public int? TransitionReconstructedMaxRetakes { get; private set; }
+    public int? TransitionReconstructedMinAttendancePct { get; private set; }
+    public string? TransitionReason { get; private set; }
+    public long[]? TransitionSourceAuditIds { get; private set; }
+    public long? TransitionApprovedBy { get; private set; }
+    public DateTimeOffset? TransitionApprovedAt { get; private set; }
+
+    public TrainingRules AppliedRules => new(PolicyRegulationId, PolicyDueDays, PolicyMaxRetakes, PolicyMinAttendancePct);
+    public DateTimeOffset? DueExclusiveAt => DueDate is { } due ? TrainingCalendar.EndExclusive(due, PolicyTimeZone) : null;
+    public bool IsOverdueAt(DateTimeOffset now) => State is EnrollmentState.Assigned or EnrollmentState.InProgress or EnrollmentState.Eligible
+        && DueExclusiveAt is { } end && now >= end;
+
+    /// <summary>Apply only after an authorized, evidence-backed reconciliation approval.</summary>
+    public void ApplyAuditedPolicyCorrection(TrainingRules rules)
+    {
+        if (PolicyProvenance != "LEGACY_UNVERIFIED")
+            throw DomainException.RuleViolation("POLICY_RECONCILIATION_STATE",
+                "Only a legacy policy awaiting evidence reconciliation can be corrected.");
+        PolicyRegulationId = rules.RegulationId;
+        PolicyDueDays = rules.DueDays;
+        PolicyMaxRetakes = rules.MaxRetakes;
+        PolicyMinAttendancePct = rules.MinAttendancePct;
+        PolicyProvenance = "AUDIT_RECONSTRUCTED";
+        PolicyReconciliationStatus = "CORRECTED";
+    }
+
+    public void MarkPolicyCorrectionPendingRightsReview()
+    {
+        if (PolicyProvenance != "LEGACY_UNVERIFIED")
+            throw DomainException.RuleViolation("POLICY_RECONCILIATION_STATE",
+                "Only an unreconciled legacy cycle can enter rights review.");
+        PolicyReconciliationStatus = "PENDING_RIGHTS_REVIEW";
+    }
+
+    /// <summary>Records a cycle-scoped exception while retaining the policy values the legacy gates already used.</summary>
+    public void ApproveTransitionRightsException(TrainingRules reconstructed, string reason,
+        IReadOnlyList<long> sourceAuditIds, long approvedBy, DateTimeOffset approvedAt)
+    {
+        if (PolicyProvenance != "LEGACY_UNVERIFIED" ||
+            PolicyReconciliationStatus is not ("REQUIRED" or "PENDING_RIGHTS_REVIEW"))
+            throw DomainException.RuleViolation("POLICY_RECONCILIATION_STATE", "This cycle is not eligible for a transition exception.");
+        TransitionReconstructedDueDays = reconstructed.DueDays;
+        TransitionCycleStartedAt = EnrolledAt;
+        TransitionReconstructedMaxRetakes = reconstructed.MaxRetakes;
+        TransitionReconstructedMinAttendancePct = reconstructed.MinAttendancePct;
+        TransitionReason = reason.Trim();
+        TransitionSourceAuditIds = sourceAuditIds.ToArray();
+        TransitionApprovedBy = approvedBy;
+        TransitionApprovedAt = approvedAt;
+        PolicyReconciliationStatus = "TRANSITION_EXCEPTION";
+    }
 
     public IReadOnlyList<ModuleProgress> Modules => _modules;
 
@@ -206,8 +267,8 @@ public sealed class Enrollment
     /// <summary>Whether the state model has a transition from one state to the other.</summary>
     public static bool IsAllowed(EnrollmentState from, EnrollmentState to) => Transitions.Contains((from, to));
 
-    /// <summary>The day the enrolment was created: the day that decides which regulation applies to it.</summary>
-    public DateOnly EnrolledOn => DateOnly.FromDateTime(EnrolledAt.UtcDateTime);
+    /// <summary>The policy calendar date captured when this training cycle began.</summary>
+    public DateOnly EnrolledOn => PolicyAssignedOn;
 
     /// <summary>
     /// Assigns a published course to a user. The deadline comes from the
@@ -229,8 +290,9 @@ public sealed class Enrollment
             UserId = userId,
             TrainingClassId = trainingClassId,
             EnrolledAt = now,
-            DueDate = dueDate ?? DateOnly.FromDateTime(now.UtcDateTime).AddDays(rules.DueDays),
+            DueDate = dueDate ?? TrainingCalendar.DateOf(now).AddDays(rules.DueDays),
         };
+        enrollment.SnapshotPolicy(rules, now);
         enrollment._modules.AddRange(course.OrderedModules().Select(module => new ModuleProgress(module.Id)));
         return enrollment;
     }
@@ -338,9 +400,30 @@ public sealed class Enrollment
         foreach (var module in _modules) module.Reset();
         _lessons.Clear();
         EnrolledAt = now;
-        DueDate = DateOnly.FromDateTime(now.UtcDateTime).AddDays(rules.DueDays);
+        SnapshotPolicy(rules, now);
+        DueDate = TrainingCalendar.DateOf(now).AddDays(rules.DueDays);
         CompletedAt = null;
         RefreshProgress();
+    }
+
+    private void SnapshotPolicy(TrainingRules rules, DateTimeOffset now)
+    {
+        PolicyTimeZone = TrainingCalendar.TimeZone;
+        PolicyAssignedOn = TrainingCalendar.DateOf(now);
+        PolicyRegulationId = rules.RegulationId;
+        PolicyDueDays = rules.DueDays;
+        PolicyMaxRetakes = rules.MaxRetakes;
+        PolicyMinAttendancePct = rules.MinAttendancePct;
+        PolicyProvenance = "ASSIGNED";
+        PolicyReconciliationStatus = "NOT_REQUIRED";
+        TransitionReconstructedDueDays = null;
+        TransitionCycleStartedAt = null;
+        TransitionReconstructedMaxRetakes = null;
+        TransitionReconstructedMinAttendancePct = null;
+        TransitionReason = null;
+        TransitionSourceAuditIds = null;
+        TransitionApprovedBy = null;
+        TransitionApprovedAt = null;
     }
 
     // ---------------------------------------------------------------- assessment

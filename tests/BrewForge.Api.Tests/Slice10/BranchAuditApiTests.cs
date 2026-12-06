@@ -453,8 +453,14 @@ public sealed class BranchAuditApiTests(BrewForgeApiFactory factory)
         var (courseId, versionId) = (sop.Id(), sop.GetProperty("recipeVersionId").GetInt64());
 
         // Trained, passed and certified on this SOP a week ago.
-        await factory.WithDbAsync(db => db.Database.ExecuteSqlAsync(
-            $"INSERT INTO enrollment (course_id, user_id, state, enrolled_at, completed_at) VALUES ({courseId}, {trainee}, 'PASSED', now() - interval '10 days', now() - interval '7 days')"));
+        await factory.WithDbAsync(db => db.Database.ExecuteSqlAsync($"""
+            INSERT INTO enrollment (course_id, user_id, state, enrolled_at, completed_at, policy_time_zone,
+                policy_assigned_on, policy_regulation_id, policy_due_days, policy_max_retakes, policy_min_attendance_pct)
+            VALUES ({courseId}, {trainee}, 'PASSED', now() - interval '10 days', now() - interval '7 days',
+                'Asia/Ho_Chi_Minh', ((now() - interval '10 days') AT TIME ZONE 'Asia/Ho_Chi_Minh')::date,
+                (SELECT id FROM training_regulation WHERE course_type='PRODUCT' ORDER BY effective_from DESC, id DESC LIMIT 1),
+                14, 2, 80)
+            """));
         var earlier = await factory.WithDbAsync(db => db.Enrollments.IgnoreQueryFilters()
             .Where(e => e.CourseId == courseId && e.UserId == trainee).Select(e => e.Id).SingleAsync());
         await factory.CertifyAsync(trainee, courseId, versionId);

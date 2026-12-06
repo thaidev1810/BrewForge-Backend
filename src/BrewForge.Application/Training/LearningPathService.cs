@@ -13,7 +13,7 @@ namespace BrewForge.Application.Training;
 
 /// <summary>One course of a stage, and where the user stands on it.</summary>
 public sealed record PathCourseDto(long CourseId, string Title, long? RecipeVersionId, string Status,
-    long? EnrollmentId, EnrollmentState? EnrollmentState, DateOnly? DueDate, long? CertificateId);
+    long? EnrollmentId, EnrollmentState? EnrollmentState, DateOnly? DueDate, long? CertificateId, TrainingPolicyDto? Policy);
 
 /// <summary>
 /// One stage of a learning path: the courses of one type that are mandatory
@@ -54,7 +54,7 @@ public sealed class LearningPathService(IBrewForgeDbContext db, ICurrentUser cur
     /// <summary>How many days before the due date a learner is reminded.</summary>
     public const int DueSoonDays = 3;
 
-    private DateOnly Today => DateOnly.FromDateTime(clock.GetUtcNow().UtcDateTime);
+    private DateOnly Today => TrainingCalendar.DateOf(clock.GetUtcNow());
 
     // ---------------------------------------------------------------- prerequisites
 
@@ -161,7 +161,7 @@ public sealed class LearningPathService(IBrewForgeDbContext db, ICurrentUser cur
                 db.Audit(AuditEntities.Enrollment, () => enrollment.Id, AuditActions.Assign, new
                 {
                     enrollment.CourseId, enrollment.UserId, enrollment.DueDate, regulationId = stage.Regulation.Id,
-                    reason = "LEARNING_PATH",
+                    reason = "LEARNING_PATH", policy = TrainingPolicyDto.From(enrollment),
                 });
                 db.Notify(userId, "Course assigned",
                     $"'{course.Title}' is part of your training path. Due {enrollment.DueDate:yyyy-MM-dd}.", now,
@@ -203,12 +203,14 @@ public sealed class LearningPathService(IBrewForgeDbContext db, ICurrentUser cur
         var now = clock.GetUtcNow();
         var today = Today;
         var soon = today.AddDays(DueSoonDays);
+        var legacySoon = TrainingCalendar.DateOf(now, TrainingCalendar.LegacyTimeZone).AddDays(DueSoonDays);
         var open = await db.Enrollments.IgnoreQueryFilters().AsNoTracking()
             .Where(e => (e.State == EnrollmentState.Assigned || e.State == EnrollmentState.InProgress
-                         || e.State == EnrollmentState.Eligible) && e.DueDate != null && e.DueDate <= soon
+                         || e.State == EnrollmentState.Eligible) && e.DueDate != null
+                        && e.DueDate <= (e.PolicyTimeZone == TrainingCalendar.LegacyTimeZone ? legacySoon : soon)
                         // Somebody who has left cannot read a reminder, and their managers need no alarm.
                         && e.User.Status == UserStatus.Active)
-            .Select(e => new { e.Id, e.UserId, e.CourseId, DueDate = e.DueDate!.Value, e.EnrolledAt })
+            .Select(e => new { e.Id, e.UserId, e.CourseId, DueDate = e.DueDate!.Value, e.EnrolledAt, e.PolicyTimeZone })
             .ToListAsync(cancellationToken);
         if (open.Count == 0) return new ReminderResult(0, 0);
 
@@ -228,7 +230,7 @@ public sealed class LearningPathService(IBrewForgeDbContext db, ICurrentUser cur
         var (dueSoon, overdue) = (0, 0);
         foreach (var enrollment in open)
         {
-            var late = enrollment.DueDate < today;
+            var late = enrollment.DueDate < TrainingCalendar.DateOf(now, enrollment.PolicyTimeZone);
             var action = late ? AuditActions.EscalateOverdue : AuditActions.RemindDue;
             if (said[(enrollment.Id, action)].Any(at => at >= enrollment.EnrolledAt)) continue;
 
@@ -334,7 +336,8 @@ public sealed class LearningPathService(IBrewForgeDbContext db, ICurrentUser cur
                     {
                         var enrollment = path.EnrollmentOn(course);
                         return new PathCourseDto(course.Id, course.Title, course.RecipeVersionId, path.StatusOf(stage, course),
-                            enrollment?.Id, enrollment?.State, enrollment?.DueDate, path.CertificateOn(course)?.Id);
+                            enrollment?.Id, enrollment?.State, enrollment?.DueDate, path.CertificateOn(course)?.Id,
+                            enrollment is null ? null : TrainingPolicyDto.From(enrollment));
                     }),
                 ])),
         ]);

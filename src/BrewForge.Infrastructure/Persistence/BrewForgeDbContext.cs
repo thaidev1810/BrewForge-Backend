@@ -352,6 +352,9 @@ public sealed class BrewForgeDbContext(DbContextOptions<BrewForgeDbContext> opti
 
         modelBuilder.Entity<Enrollment>(enrollment =>
         {
+            enrollment.HasOne<TrainingRegulation>().WithMany().HasForeignKey(e => e.PolicyRegulationId).OnDelete(DeleteBehavior.Restrict);
+            enrollment.Ignore(e => e.AppliedRules);
+            enrollment.Ignore(e => e.DueExclusiveAt);
             enrollment.HasOne(e => e.User).WithMany().HasForeignKey(e => e.UserId);
             enrollment.HasMany(e => e.Modules).WithOne().HasForeignKey(m => m.EnrollmentId)
                 .OnDelete(DeleteBehavior.Cascade);

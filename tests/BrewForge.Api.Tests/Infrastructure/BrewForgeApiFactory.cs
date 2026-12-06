@@ -1,4 +1,4 @@
-using System.Collections.Concurrent;
+﻿using System.Collections.Concurrent;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -9,6 +9,7 @@ using BrewForge.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -48,6 +49,15 @@ public sealed class BrewForgeApiFactory : WebApplicationFactory<Program>, IAsync
     public void EnableOwnedRealPush() { RetainStandaloneEvidence(); _ownedRealPush = true; }
     private TimeProvider? _pilotClock;
     public void UsePilotClock(TimeProvider value) => _pilotClock = value;
+    public void SeedAccessToken(string username, string token) => _accessTokens[username] = token;
+    public bool HasSeededAccessToken(string username) => _accessTokens.ContainsKey(username);
+    public void UseExistingDatabase(string database)
+    {
+        if (!System.Text.RegularExpressions.Regex.IsMatch(database, "^brewforge_test_[a-f0-9]{32}$"))
+            throw new InvalidOperationException("The calendar test can attach only to its isolated test database.");
+        _database = database;
+        _attachedBrowserDatabase = true;
+    }
     public string TestDatabaseName => _database;
 
     public void RetainStandaloneEvidence()
@@ -127,6 +137,8 @@ public sealed class BrewForgeApiFactory : WebApplicationFactory<Program>, IAsync
         // No test ever reaches a real language model.
         builder.ConfigureTestServices(services =>
         {
+            if (_pilotClock is not null) services.RemoveAll<TimeProvider>();
+            if (_pilotClock is not null) services.AddSingleton<TimeProvider>(new BrewForge.Infrastructure.Persistence.DatabasePrecisionTimeProvider(_pilotClock));
             if (_pilotClock is not null) {
                 services.RemoveAll<BrewForge.Application.Launch.PilotService>();
                 services.AddScoped(p => new BrewForge.Application.Launch.PilotService(
@@ -200,7 +212,7 @@ public sealed class BrewForgeApiFactory : WebApplicationFactory<Program>, IAsync
         // with a fresh token instead of making unrelated later tests fail with TOKEN_EXPIRED.
         // Production lifetimes and explicit auth/expiry test clients remain unchanged.
         if (!_accessTokens.TryGetValue(username, out var token)
-            || new JsonWebToken(token).ValidTo <= (_pilotClock?.GetUtcNow().UtcDateTime ?? DateTime.UtcNow).AddMinutes(1))
+            || (!HasSeededAccessToken(username) && new JsonWebToken(token).ValidTo <= DateTime.UtcNow.AddMinutes(1)))
         {
             token = (await LoginAsync(username)).AccessToken;
             _accessTokens[username] = token;

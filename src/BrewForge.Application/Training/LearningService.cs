@@ -117,8 +117,9 @@ public sealed class LearningService(IBrewForgeDbContext db, CourseService course
         var enrollment = await FindAsync(id, ownerOnly: false, cancellationToken);
         var now = clock.GetUtcNow();
         var rules = await evaluator.RulesAsync(await CourseTypeAsync(enrollment.CourseId, cancellationToken),
-            DateOnly.FromDateTime(now.UtcDateTime), cancellationToken);
+            TrainingCalendar.DateOf(now), cancellationToken);
 
+        var previousCycle = new { enrollment.EnrolledAt, enrollment.DueDate, policy = TrainingPolicyDto.From(enrollment) };
         enrollment.ResetForRetake(rules, now);
         // A reset begins a fresh cycle: the open appointments of the old one are cancelled so they do not
         // carry over into the new cycle's stage, while their history is kept.
@@ -127,7 +128,7 @@ public sealed class LearningService(IBrewForgeDbContext db, CourseService course
         foreach (var schedule in openSchedules) schedule.Cancel();
 
         db.Audit(AuditEntities.Enrollment, () => enrollment.Id, AuditActions.Reset,
-            new { enrollment.DueDate, regulationId = rules.RegulationId });
+            new { enrollment.DueDate, regulationId = rules.RegulationId, previousCycle, policy = TrainingPolicyDto.From(enrollment) });
         db.Notify(enrollment.UserId, "Course reset",
             "Your enrolment was reset. Start the course again from the first module.", clock.GetUtcNow(),
             new { enrollmentId = enrollment.Id, courseId = enrollment.CourseId });
@@ -168,7 +169,7 @@ public sealed class LearningService(IBrewForgeDbContext db, CourseService course
         var facts = await db.Courses.AsNoTracking().Where(c => courseIds.Contains(c.Id))
             .Select(c => new { c.Id, c.Title, c.CourseType, c.RecipeVersionId })
             .ToDictionaryAsync(c => c.Id, cancellationToken);
-        var today = DateOnly.FromDateTime(clock.GetUtcNow().UtcDateTime);
+        var now = clock.GetUtcNow();
 
         return
         [
@@ -178,7 +179,7 @@ public sealed class LearningService(IBrewForgeDbContext db, CourseService course
                 var open = e.State is EnrollmentState.Assigned or EnrollmentState.InProgress or EnrollmentState.Eligible;
                 return new EnrollmentDto(e.Id, e.CourseId, course.Title, course.CourseType, course.RecipeVersionId,
                     e.TrainingClassId, e.UserId, e.DueDate, e.ProgressPercent, e.State, e.EnrolledAt, e.CompletedAt,
-                    Overdue: open && e.DueDate is { } due && due < today);
+                    Overdue: open && e.IsOverdueAt(now), Policy: TrainingPolicyDto.From(e));
             }),
         ];
     }

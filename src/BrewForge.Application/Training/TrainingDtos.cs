@@ -69,9 +69,27 @@ public sealed record AttendanceEntryRequest(long? EnrollmentId, AttendanceStatus
 
 // ---------------------------------------------------------------- learning
 
+public sealed record TrainingPolicyDto(DateOnly AssignedOn, string TimeZone, long? RegulationId,
+    int DueDays, int MaxRetakes, int MinAttendancePct, DateTimeOffset? DueExclusiveAt, string Provenance,
+    string ReconciliationStatus, int EffectiveMaxRetakes, int EffectiveMinAttendancePct,
+    TrainingPolicyTransitionDto? TransitionException)
+{
+    public static TrainingPolicyDto From(Enrollment e) => new(e.PolicyAssignedOn, e.PolicyTimeZone,
+        e.PolicyRegulationId, e.PolicyDueDays, e.PolicyMaxRetakes, e.PolicyMinAttendancePct, e.DueExclusiveAt,
+        e.PolicyProvenance, e.PolicyReconciliationStatus, e.PolicyMaxRetakes, e.PolicyMinAttendancePct,
+        e.PolicyReconciliationStatus == "TRANSITION_EXCEPTION" ? new TrainingPolicyTransitionDto(
+            e.TransitionCycleStartedAt!.Value, e.TransitionReconstructedDueDays!.Value, e.TransitionReconstructedMaxRetakes!.Value,
+            e.TransitionReconstructedMinAttendancePct!.Value, e.TransitionReason!, e.TransitionSourceAuditIds!,
+            e.TransitionApprovedBy!.Value, e.TransitionApprovedAt!.Value) : null);
+}
+
+public sealed record TrainingPolicyTransitionDto(DateTimeOffset CycleStartedAt, int ReconstructedDueDays, int ReconstructedMaxRetakes,
+    int ReconstructedMinAttendancePct, string Reason, IReadOnlyList<long> SourceAuditIds,
+    long ApprovedBy, DateTimeOffset ApprovedAt);
+
 public sealed record EnrollmentDto(long Id, long CourseId, string CourseTitle, CourseType CourseType,
     long? RecipeVersionId, long? TrainingClassId, long UserId, DateOnly? DueDate, int ProgressPercent,
-    EnrollmentState State, DateTimeOffset EnrolledAt, DateTimeOffset? CompletedAt, bool Overdue);
+    EnrollmentState State, DateTimeOffset EnrolledAt, DateTimeOffset? CompletedAt, bool Overdue, TrainingPolicyDto Policy);
 
 /// <summary>A module as the trainee sees it: the rendered lessons, and whether it is done.</summary>
 /// <summary>A module as the learner sees it: its lessons, which of them are read, and whether it is complete.</summary>

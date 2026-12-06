@@ -259,7 +259,11 @@ public sealed class AssessmentTests
 
         Assert.Equal(EnrollmentState.Assigned, enrollment.State);
         Assert.Equal(0, enrollment.ProgressPercent);
-        Assert.Equal(DateOnly.FromDateTime(later.UtcDateTime).AddDays(14), enrollment.DueDate);
+        Assert.Equal(TrainingCalendar.DateOf(later).AddDays(14), enrollment.DueDate);
+        Assert.Equal(TrainingCalendar.TimeZone, enrollment.PolicyTimeZone);
+        Assert.Equal(TrainingCalendar.DateOf(later), enrollment.PolicyAssignedOn);
+        Assert.False(enrollment.IsOverdueAt(TrainingCalendar.EndExclusive(enrollment.DueDate!.Value, enrollment.PolicyTimeZone).AddTicks(-1)));
+        Assert.True(enrollment.IsOverdueAt(TrainingCalendar.EndExclusive(enrollment.DueDate.Value, enrollment.PolicyTimeZone)));
         Assert.Empty(enrollment.CurrentAttempts());
         Assert.Single(enrollment.QuizAttempts); // the history is kept
 
@@ -269,6 +273,39 @@ public sealed class AssessmentTests
         var again = enrollment.AttemptQuiz(course, Answers(5), Attended, rules, later.AddHours(1));
         Assert.Equal(2, again.Attempt.AttemptNo);
         Assert.True(again.Attempt.Passed);
+
+        var locked = Eligible(course);
+        locked.AttemptQuiz(course, Answers(0), Attended, rules, later);
+        Assert.Equal(EnrollmentState.Locked, locked.State);
+        var priorDue = locked.DueDate;
+        var priorAssignedOn = locked.PolicyAssignedOn;
+        var newRules = RulesWith(maxRetakes: 0) with { RegulationId = 99, DueDays = 3 };
+        locked.ResetForRetake(newRules, later.AddDays(1));
+        Assert.Equal(99, locked.PolicyRegulationId);
+        Assert.Equal(TrainingCalendar.DateOf(later.AddDays(1)), locked.PolicyAssignedOn);
+        Assert.Equal(TrainingCalendar.DateOf(later.AddDays(1)).AddDays(3), locked.DueDate);
+        Assert.NotEqual(priorDue, locked.DueDate);
+        Assert.NotEqual(priorAssignedOn, locked.PolicyAssignedOn);
+        Assert.Single(locked.QuizAttempts); // a later policy cycle still retains prior attempts
+    }
+
+    [Fact]
+    public void Passed_and_closed_enrolments_are_never_reported_overdue_after_the_due_boundary()
+    {
+        var course = PublishedCourse();
+        var passed = Eligible(course);
+        var closed = Enrollment.Assign(course, Trainee + 1, null, Rules, Now);
+        var video = Video(passed, course);
+        passed.AttemptQuiz(course, Answers(5), Attended, Rules, Now);
+        passed.EvaluatePractical(course, Trainer, Marks(course), Checklist(course), video, Now);
+        Assert.NotNull(passed.TryCertify(course, [], Now));
+        closed.Close();
+
+        var afterDue = TrainingCalendar.EndExclusive(passed.DueDate!.Value, passed.PolicyTimeZone);
+        Assert.Equal(EnrollmentState.Passed, passed.State);
+        Assert.Equal(EnrollmentState.Closed, closed.State);
+        Assert.False(passed.IsOverdueAt(afterDue));
+        Assert.False(closed.IsOverdueAt(afterDue));
     }
 
     // ---------------------------------------------------------------- UC-16: BR-14, BR-17

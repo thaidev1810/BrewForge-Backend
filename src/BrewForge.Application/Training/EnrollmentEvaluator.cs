@@ -39,7 +39,7 @@ public sealed class EnrollmentEvaluator(IBrewForgeDbContext db)
 
     public async Task<(TrainingRules Rules, AttendanceSummary Attendance)> LoadAsync(Enrollment enrollment,
         CourseType courseType, CancellationToken cancellationToken) =>
-        (await RulesAsync(courseType, enrollment.EnrolledOn, cancellationToken),
+        (enrollment.AppliedRules,
             await AttendanceAsync(enrollment, cancellationToken));
 
     /// <summary>

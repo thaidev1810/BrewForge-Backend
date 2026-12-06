@@ -29,7 +29,7 @@ public sealed class MediaKestrelRegressionTests
         var system = await (await auditor.GetAsync("/api/v1/system/info")).ShouldBeAsync(HttpStatusCode.OK);
         Assert.True(system.GetProperty("ready").GetBoolean());
         Assert.Equal("Testing", system.GetProperty("environment").GetString());
-        Assert.Equal(27, system.GetProperty("database").GetProperty("appliedScripts").GetInt32());
+        Assert.Equal(29, system.GetProperty("database").GetProperty("appliedScripts").GetInt32());
         using var form = new MultipartFormDataContent { { new ByteArrayContent([137,80,78,71,13,10,26,10,0,0,0,13]), "file", "fake.png" } };
         await (await auditor.PostAsync("/api/v1/branch-audits/evidence", form)).ShouldBeErrorAsync(HttpStatusCode.BadRequest);
         var learner = await factory.NewEligibleLearnerAsync();

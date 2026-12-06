@@ -153,7 +153,7 @@ public sealed class TrainingClassService(IBrewForgeDbContext db, CourseService c
 
 
         var now = clock.GetUtcNow();
-        var rules = await evaluator.RulesAsync(course.CourseType, DateOnly.FromDateTime(now.UtcDateTime),
+        var rules = await evaluator.RulesAsync(course.CourseType, TrainingCalendar.DateOf(now),
             cancellationToken);
         var rosterIds = roster.Select(u => u.Id).ToList();
         var alreadyEnrolled = await db.Enrollments.IgnoreQueryFilters()
@@ -168,7 +168,7 @@ public sealed class TrainingClassService(IBrewForgeDbContext db, CourseService c
             db.Enrollments.Add(enrollment);
             created.Add(enrollment);
             db.Audit(AuditEntities.Enrollment, () => enrollment.Id, AuditActions.Assign,
-                new { enrollment.CourseId, enrollment.UserId, enrollment.DueDate, classId, regulationId = rules.RegulationId });
+                new { enrollment.CourseId, enrollment.UserId, enrollment.DueDate, classId, regulationId = rules.RegulationId, policy = TrainingPolicyDto.From(enrollment) });
             db.Notify(user.Id, "Course assigned",
                 $"You have been enrolled on '{course.Title}' in class '{trainingClass.Name}'. Due {enrollment.DueDate:yyyy-MM-dd}.",
                 now, new { trainingClassId = trainingClass.Id, courseId = course.Id },

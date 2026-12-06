@@ -10,6 +10,9 @@ public static class AuditActions
     public const string Logout = "LOGOUT";
     public const string Revoke = "REVOKE";
     public const string RefreshReuseDetected = "REFRESH_REUSE";
+    public const string PolicyReconciliationApproved = "POLICY_RECON_APPROVED";
+    public const string PolicyReconciliationPendingRightsReview = "POLICY_RECON_PENDING_REVIEW";
+    public const string PolicyReconciliationTransitionException = "POLICY_RECON_TRANSITION";
 
     public const string Validate = "VALIDATE";
     public const string Submit = "SUBMIT";

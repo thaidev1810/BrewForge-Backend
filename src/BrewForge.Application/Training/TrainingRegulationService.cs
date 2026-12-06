@@ -140,7 +140,7 @@ public sealed class TrainingRegulationService(IBrewForgeDbContext db, ICurrentUs
                 .Where(e => e.State != EnrollmentState.Closed && courseIds.Contains(e.CourseId) && staffIds.Contains(e.UserId))
                 .Select(e => new { e.UserId, e.CourseId, e.State }).ToListAsync(cancellationToken))
             .GroupBy(e => (e.UserId, e.CourseId)).ToDictionary(g => g.Key, g => g.First().State);
-        var today = DateOnly.FromDateTime(clock.GetUtcNow().UtcDateTime);
+        var today = TrainingCalendar.DateOf(clock.GetUtcNow());
         var rules = TrainingRegulation.Resolve(await db.TrainingRegulations.AsNoTracking().ToListAsync(cancellationToken),
             CourseType.Recertification, today);
 
@@ -203,7 +203,7 @@ public sealed class TrainingRegulationService(IBrewForgeDbContext db, ICurrentUs
                 .Where(e => e.State != EnrollmentState.Closed && courseIds.Contains(e.CourseId) && staffIds.Contains(e.UserId))
                 .Select(e => new { e.UserId, e.CourseId, e.State }).ToListAsync(cancellationToken))
             .GroupBy(e => (e.UserId, e.CourseId)).ToDictionary(g => g.Key, g => g.First().State);
-        var today = DateOnly.FromDateTime(clock.GetUtcNow().UtcDateTime);
+        var today = TrainingCalendar.DateOf(clock.GetUtcNow());
         var regulations = await db.TrainingRegulations.AsNoTracking().ToListAsync(cancellationToken);
 
         var needs = new List<TrainingNeedDto>();
@@ -225,7 +225,7 @@ public sealed class TrainingRegulationService(IBrewForgeDbContext db, ICurrentUs
     private async Task<List<TrainingNeedDto>> RegulationNeedsAsync(long? branchId, long? courseId,
         CancellationToken cancellationToken)
     {
-        var today = DateOnly.FromDateTime(clock.GetUtcNow().UtcDateTime);
+        var today = TrainingCalendar.DateOf(clock.GetUtcNow());
         var inForce = (await db.TrainingRegulations.AsNoTracking().ToListAsync(cancellationToken))
             .Where(r => r.EffectiveFrom <= today && r.MandatoryForRole is not null)
             .GroupBy(r => r.CourseType)
@@ -285,12 +285,12 @@ public sealed class TrainingRegulationService(IBrewForgeDbContext db, ICurrentUs
         CancellationToken cancellationToken)
     {
         var latest = await db.Enrollments.IgnoreQueryFilters()
-            .Join(db.Courses, e => e.CourseId, c => c.Id, (e, c) => new { e.EnrolledAt, c.CourseType })
+            .Join(db.Courses, e => e.CourseId, c => c.Id, (e, c) => new { e.PolicyAssignedOn, c.CourseType })
             .Where(x => x.CourseType == courseType)
-            .MaxAsync(x => (DateTimeOffset?)x.EnrolledAt, cancellationToken);
+            .MaxAsync(x => (DateOnly?)x.PolicyAssignedOn, cancellationToken);
 
         TrainingRegulation.EnsureNotRetroactive(effectiveFrom,
-            latest is { } at ? DateOnly.FromDateTime(at.UtcDateTime) : null);
+            latest);
     }
 
     /// <summary>
@@ -307,7 +307,7 @@ public sealed class TrainingRegulationService(IBrewForgeDbContext db, ICurrentUs
                 new ErrorDetail("prerequisiteType", "must differ from courseType"));
         }
 
-        var today = DateOnly.FromDateTime(clock.GetUtcNow().UtcDateTime);
+        var today = TrainingCalendar.DateOf(clock.GetUtcNow());
         var all = await db.TrainingRegulations.AsNoTracking().ToListAsync(cancellationToken);
         var prerequisiteOf = all.GroupBy(r => r.CourseType)
             .ToDictionary(g => g.Key, g => TrainingRegulation.InForce(g, g.Key, today)?.PrerequisiteType);

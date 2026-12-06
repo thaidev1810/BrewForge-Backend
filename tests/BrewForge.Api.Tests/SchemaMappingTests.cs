@@ -16,7 +16,7 @@ namespace BrewForge.Api.Tests;
 public sealed class SchemaMappingTests(BrewForgeApiFactory factory)
 {
     [Fact]
-    public async Task Migrations_create_the_76_tables_178_foreign_keys_and_7_triggers()
+    public async Task Migrations_create_the_76_tables_179_foreign_keys_and_7_triggers()
     {
         var (tables, foreignKeys, triggers) = await factory.WithDbAsync(async db => (
             await ScalarAsync(db, """SELECT count(*)::int AS "Value" FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE'"""),
@@ -36,7 +36,8 @@ public sealed class SchemaMappingTests(BrewForgeApiFactory factory)
         // schema scripts applied, for GET /system/info (022: 1 table, no foreign key).
         // 027 adds seven version-scoped trainer qualification tables and 25 foreign keys.
         Assert.Equal(76, tables);
-        Assert.Equal(178, foreignKeys);
+        // 029 freezes each cycle's regulation reference; no new tables or triggers.
+        Assert.Equal(179, foreignKeys);
         Assert.Equal(7, triggers);
     }
 

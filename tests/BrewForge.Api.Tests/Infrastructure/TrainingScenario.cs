@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
+using BrewForge.Domain.Training;
 
 namespace BrewForge.Api.Tests.Infrastructure;
 
@@ -17,7 +18,7 @@ public static class TrainingScenario
     public const string Enrollments = "/api/v1/enrollments";
     public const string Regulations = "/api/v1/training-regulations";
 
-    public static DateOnly Today => DateOnly.FromDateTime(DateTime.UtcNow);
+    public static DateOnly Today => TrainingCalendar.DateOf(DateTimeOffset.UtcNow);
 
     /// <summary>
     /// Arranges a certificate that "was issued earlier". The application has

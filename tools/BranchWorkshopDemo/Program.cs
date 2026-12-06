@@ -94,7 +94,7 @@ await (await manager.PostAsJsonAsync("/api/v1/branch-inventory/lots",new{ingredi
 using var trainer=await factory.ClientForAsync(TestUsers.Trainer);using var rd=await factory.ClientForAsync(TestUsers.RdManager);
 var course=await factory.NewCourseAsync();var courseId=course.Id();var version=course.GetProperty("recipeVersionId").GetInt64();
 // Browser authors two workshop definitions before publication and schedules the first learning cycle.
-File.WriteAllText(Path.Combine(artifacts,"demo-manifest.json"),JsonSerializer.Serialize(new{runId=Environment.GetEnvironmentVariable("BREWFORGE_UI_RUN_ID")??"BRANCH_WORKSHOP_20261126",database=factory.TestDatabaseName,api="http://localhost:"+apiPort,frontend="http://localhost:"+frontendPort,schema=27,drink,water,equipment,workshopCourseId=courseId,workshopVersionId=version,storage=factory.VideoRoot}));
+File.WriteAllText(Path.Combine(artifacts,"demo-manifest.json"),JsonSerializer.Serialize(new{runId=Environment.GetEnvironmentVariable("BREWFORGE_UI_RUN_ID")??"BRANCH_WORKSHOP_20261126",database=factory.TestDatabaseName,api="http://localhost:"+apiPort,frontend="http://localhost:"+frontendPort,schema=29,drink,water,equipment,workshopCourseId=courseId,workshopVersionId=version,storage=factory.VideoRoot}));
 Console.WriteLine("DEMO_READY "+factory.TestDatabaseName);
 var signal=Path.Combine(artifacts,"prepare-workshop.signal");
 while(true) {
@@ -104,7 +104,12 @@ while(true) {
    await factory.CompleteAuthoringAsync(courseId);
    await (await trainer.PostAsync($"/api/v1/courses/{courseId}/submit",null)).ShouldBeAsync(HttpStatusCode.OK);
    await (await rd.PostAsync($"/api/v1/courses/{courseId}/approve",null)).ShouldBeAsync(HttpStatusCode.OK);
-   await factory.CertifyAsync(await factory.UserIdAsync(TestUsers.Trainer),courseId,version);
+   var trainerId=await factory.UserIdAsync(TestUsers.Trainer);
+   await factory.CertifyAsync(trainerId,courseId,version);
+   // Product certification alone does not qualify someone to teach this SOP.
+   // Create the actual PERFORMANCE and TEACHING qualification through the
+   // supported API workflow before the browser cases assign this trainer.
+   await factory.QualifyWorkshopTrainerAsync(trainerId,courseId);
    var branch=await factory.BranchIdAsync("B01");
    using var tm=await factory.ClientForAsync(TestUsers.TrainingManager);
    await (await tm.PostAsync($"/api/v1/workshops/teaching-scope/{await factory.UserIdAsync(TestUsers.Trainer)}/{branch}",null)).ShouldBeAsync(HttpStatusCode.NoContent);

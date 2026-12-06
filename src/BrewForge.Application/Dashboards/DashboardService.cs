@@ -73,7 +73,7 @@ public sealed class DashboardService(IBrewForgeDbContext db, TimeProvider clock)
             .Select(s => new { VersionId = s.RecipeVersionId!.Value, s.BranchId, s.TradingDate, s.CupsSold })
             .ToListAsync(cancellationToken);
         var branchCodes = await db.Branches.AsNoTracking().ToDictionaryAsync(b => b.Id, b => b.BranchCode, cancellationToken);
-        var today = DateOnly.FromDateTime(clock.GetUtcNow().UtcDateTime);
+        var now = clock.GetUtcNow();
 
         return
         [
@@ -100,7 +100,7 @@ public sealed class DashboardService(IBrewForgeDbContext db, TimeProvider clock)
                     CourseEffectiveness.Percent(recorded.Count(status => status == AttendanceStatus.Present), counted),
                     CourseEffectiveness.AverageDaysToCertification(own.Where(e => e.State == EnrollmentState.Passed)
                         .Select(e => (e.EnrolledAt, e.CompletedAt))),
-                    CourseEffectiveness.OnTimeRate(own.Select(e => (e.State, e.DueDate, e.CompletedAt)), today),
+                    CourseEffectiveness.OnTimeRate(own, now),
                     CourseEffectiveness.PerModule(first.Select(a => a.Sheet().PerModule)),
                     soldThere.Sum(day => day.Cups),
                     [
@@ -174,11 +174,11 @@ public sealed class DashboardService(IBrewForgeDbContext db, TimeProvider clock)
     public async Task<IReadOnlyList<TrainingProgressRowDto>> TrainingProgressAsync(long? branchId, long? courseId,
         CancellationToken cancellationToken)
     {
-        var today = DateOnly.FromDateTime(clock.GetUtcNow().UtcDateTime);
+        var now = clock.GetUtcNow();
 
         var enrollments = await db.Enrollments.AsNoTracking()
             .Where(e => (courseId == null || e.CourseId == courseId) && (branchId == null || e.User.BranchId == branchId))
-            .Select(e => new { e.CourseId, e.State, e.DueDate, e.User.BranchId })
+            .Select(e => new { e.CourseId, e.State, e.DueDate, e.PolicyTimeZone, e.User.BranchId })
             .ToListAsync(cancellationToken);
         var certificates = await db.Certificates.AsNoTracking()
             .Where(c => courseId == null || c.CourseId == courseId)
@@ -205,7 +205,9 @@ public sealed class DashboardService(IBrewForgeDbContext db, TimeProvider clock)
                         key.BranchId is { } id ? branches.GetValueOrDefault(id) : null, key.CourseId, course.Title,
                         course.RecipeVersionId, In(EnrollmentState.Assigned), In(EnrollmentState.InProgress),
                         In(EnrollmentState.Eligible), In(EnrollmentState.Passed), In(EnrollmentState.Locked),
-                        learners.Count(e => e.DueDate < today && e.State is EnrollmentState.Assigned
+                        learners.Count(e => e.DueDate is { } due
+                            && TrainingCalendar.EndExclusive(due, e.PolicyTimeZone) <= now
+                            && e.State is EnrollmentState.Assigned
                             or EnrollmentState.InProgress or EnrollmentState.Eligible),
                         held.Count(c => c.Status == CertificateStatus.Valid),
                         held.Count(c => c.Status == CertificateStatus.NeedsRecert));

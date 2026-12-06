@@ -30,7 +30,12 @@ public sealed class PilotDemoApiTests
     public async Task Server_deadline_lazy_end_races_and_decision_are_single_and_normal_pilot_is_unchanged()
     {
         var clock = new Clock(new DateTimeOffset(2026,11,26,9,0,0,TimeSpan.Zero));
-        await using var f = new BrewForgeApiFactory(); f.EnablePilotDemo(); f.UsePilotClock(clock); await f.InitializeAsync();
+        await using var prep = new BrewForgeApiFactory(); await prep.InitializeAsync();
+        var rdManagerToken = (await prep.LoginAsync(TestUsers.RdManager)).AccessToken;
+        var rdSpecialistToken = (await prep.LoginAsync(TestUsers.RdSpecialist)).AccessToken;
+        var traineeToken = (await prep.LoginAsync(TestUsers.Trainee)).AccessToken;
+        await using var f = new BrewForgeApiFactory(); f.UseExistingDatabase(prep.TestDatabaseName); f.EnablePilotDemo(); f.UsePilotClock(clock); await f.InitializeAsync();
+        f.SeedAccessToken(TestUsers.RdManager, rdManagerToken); f.SeedAccessToken(TestUsers.RdSpecialist, rdSpecialistToken); f.SeedAccessToken(TestUsers.Trainee, traineeToken);
         using var rd = await f.ClientForAsync(TestUsers.RdManager); using var other = await f.ClientForAsync(TestUsers.RdManager);
         using var trainee = await f.ClientForAsync(TestUsers.Trainee);
         var (_, version) = await f.NewReleasedRecipeAsync(); var branch = await f.BranchIdAsync("B01");
@@ -83,7 +88,11 @@ public sealed class PilotDemoApiTests
         // Ten minutes would cross the UTC+7 business-day boundary, so Start must
         // reject before changing state, planning launches, or writing a START audit.
         var clock = new Clock(new DateTimeOffset(2026, 11, 26, 16, 55, 0, TimeSpan.Zero));
-        await using var f = new BrewForgeApiFactory(); f.EnablePilotDemo(); f.UsePilotClock(clock); await f.InitializeAsync();
+        await using var prep = new BrewForgeApiFactory(); await prep.InitializeAsync();
+        var rdManagerToken = (await prep.LoginAsync(TestUsers.RdManager)).AccessToken;
+        var rdSpecialistToken = (await prep.LoginAsync(TestUsers.RdSpecialist)).AccessToken;
+        await using var f = new BrewForgeApiFactory(); f.UseExistingDatabase(prep.TestDatabaseName); f.EnablePilotDemo(); f.UsePilotClock(clock); await f.InitializeAsync();
+        f.SeedAccessToken(TestUsers.RdManager, rdManagerToken); f.SeedAccessToken(TestUsers.RdSpecialist, rdSpecialistToken);
         using var rd = await f.ClientForAsync(TestUsers.RdManager);
         var (_, version) = await f.NewReleasedRecipeAsync();
         var branch = await f.BranchIdAsync("B01");

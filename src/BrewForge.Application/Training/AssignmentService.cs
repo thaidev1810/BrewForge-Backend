@@ -41,7 +41,7 @@ public sealed record AssignmentOutcome(long UserId, long EnrollmentId, bool Alre
 
 public sealed record AssignmentDto(long EnrollmentId, long UserId, string? FullName, long? BranchId, string? BranchCode,
     long CourseId, string CourseTitle, DateOnly? DueDate, int ProgressPercent, AssignmentStage Stage, bool IsOverdue,
-    EnrollmentState EnrollmentState);
+    EnrollmentState EnrollmentState, TrainingPolicyDto Policy);
 
 /// <summary>
 /// A trainer gives a published course to the staff of a branch with a deadline and a reason. The result is
@@ -137,7 +137,7 @@ public sealed class AssignmentService(IBrewForgeDbContext db, EnrollmentEvaluato
         DateOnly? deadline, string? reason, CancellationToken cancellationToken, bool retakePassed = false)
     {
         var now = clock.GetUtcNow();
-        var today = DateOnly.FromDateTime(now.UtcDateTime);
+        var today = TrainingCalendar.DateOf(now);
         if (deadline is not null && deadline < today)
         {
             throw DomainException.Validation("The deadline is in the past.", new ErrorDetail("deadline", "must not be in the past"));
@@ -160,7 +160,7 @@ public sealed class AssignmentService(IBrewForgeDbContext db, EnrollmentEvaluato
             db.Enrollments.Add(enrollment);
             created[user.Id] = enrollment;
             db.Audit(AuditEntities.Enrollment, () => enrollment.Id, AuditActions.Assign,
-                new { enrollment.CourseId, enrollment.UserId, enrollment.DueDate, reason });
+                new { enrollment.CourseId, enrollment.UserId, enrollment.DueDate, reason, policy = TrainingPolicyDto.From(enrollment) });
             db.Notify(user.Id, "Course assigned",
                 $"You have been assigned '{course.Title}'. Due {enrollment.DueDate:yyyy-MM-dd}."
                 + (reason is null ? "" : $" Reason: {reason}"), now, new { courseId = course.Id },
@@ -223,17 +223,17 @@ public sealed class AssignmentService(IBrewForgeDbContext db, EnrollmentEvaluato
         var branchIds = enrollments.Select(e => e.User.BranchId).Where(b => b is not null).Distinct().ToList();
         var codes = await db.Branches.AsNoTracking().Where(b => branchIds.Contains(b.Id))
             .ToDictionaryAsync(b => b.Id, b => b.BranchCode, cancellationToken);
-        var today = DateOnly.FromDateTime(clock.GetUtcNow().UtcDateTime);
+        var now = clock.GetUtcNow();
 
         return [.. enrollments.Select(e =>
         {
             var stage = StageOf(e, scheduled.Contains(e.Id));
             // Overdue is a separate flag, and only while the work is still outstanding.
-            var isOverdue = e.DueDate is { } due && due < today
+            var isOverdue = e.IsOverdueAt(now)
                 && stage is not (AssignmentStage.Completed or AssignmentStage.Closed or AssignmentStage.Locked);
             return new AssignmentDto(e.Id, e.UserId, e.User.FullName, e.User.BranchId,
                 e.User.BranchId is { } b ? codes.GetValueOrDefault(b) : null, e.CourseId,
-                titles.GetValueOrDefault(e.CourseId) ?? "", e.DueDate, e.ProgressPercent, stage, isOverdue, e.State);
+                titles.GetValueOrDefault(e.CourseId) ?? "", e.DueDate, e.ProgressPercent, stage, isOverdue, e.State, TrainingPolicyDto.From(e));
         })];
     }
 

@@ -50,6 +50,7 @@ public static class DependencyInjection
 
         services.AddScoped<EnrollmentEvaluator>();
         services.AddScoped<TrainingRegulationService>();
+        services.AddScoped<TrainingPolicyReconciliationService>();
         services.AddScoped<TrainingClassService>();
         services.AddScoped<LearningService>();
         services.AddScoped<LearningPathService>();
