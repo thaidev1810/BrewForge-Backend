@@ -125,3 +125,5 @@ public sealed record ChecklistRequest(IReadOnlyList<ChecklistItemRequest>? Items
 public sealed record ChecklistItemRequest(long? RecipeStepId);
 
 public sealed record ReturnCourseRequest(string? Comment);
+
+public sealed record CourseReturnHistoryDto(long Id, long? ReturnedBy, DateTimeOffset ReturnedAt, string? Comment);

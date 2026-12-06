@@ -178,6 +178,7 @@ public static class AuthorizationMatrix
         new("POST", "/courses", TrainerOnly),
         new("GET", "/courses/{id}", [RoleName.Trainer, RoleName.TrainingManager, RoleName.RdManager]),
         new("GET", "/courses/{id}/modules", [RoleName.Trainer, RoleName.TrainingManager, RoleName.RdManager]),
+        new("GET", "/courses/{id}/return-history", [RoleName.Trainer, RoleName.RdManager]),
         new("GET", "/courses/{id}/eligible-trainers", [RoleName.Trainer, RoleName.TrainingManager]),
         new("PUT", "/course-modules/{id}", TrainerOnly),
         new("POST", "/course-modules/{id}/regenerate", TrainerOnly),

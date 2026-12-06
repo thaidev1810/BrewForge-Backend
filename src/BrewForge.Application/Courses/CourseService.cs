@@ -8,6 +8,7 @@ using BrewForge.Domain.Identity;
 using BrewForge.Domain.Recipes;
 using BrewForge.Domain.Training;
 using Microsoft.EntityFrameworkCore;
+using System.Text.Json;
 
 namespace BrewForge.Application.Courses;
 
@@ -414,6 +415,29 @@ public sealed class CourseService(IBrewForgeDbContext db, CourseRenderer rendere
         db.Audit(AuditEntities.Course, () => course.Id, AuditActions.Return, new { comment });
         await db.SaveChangesAsync(cancellationToken);
         return await renderer.RenderAsync(course, cancellationToken);
+    }
+
+    public async Task<IReadOnlyList<CourseReturnHistoryDto>> ReturnHistoryAsync(long courseId, CancellationToken cancellationToken)
+    {
+        var course = await FindAsync(courseId, cancellationToken);
+        if (currentUser.Role == RoleName.Trainer && course.CreatedBy != currentUser.RequireUserId())
+            throw DomainException.Forbidden("COURSE_RETURN_HISTORY", "Only the course author may read its return history.");
+        var entries = await db.AuditLogs.AsNoTracking()
+            .Where(a => a.EntityType == AuditEntities.Course && a.EntityId == courseId && a.Action == AuditActions.Return)
+            .OrderByDescending(a => a.Id).ToListAsync(cancellationToken);
+        return entries.Select(a => new CourseReturnHistoryDto(a.Id, a.UserId, a.CreatedAt, ReadComment(a.PayloadJson))).ToList();
+
+        static string? ReadComment(string? payload)
+        {
+            if (string.IsNullOrWhiteSpace(payload)) return null;
+            try
+            {
+                using var json = JsonDocument.Parse(payload);
+                return json.RootElement.ValueKind == JsonValueKind.Object && json.RootElement.TryGetProperty("comment", out var comment) && comment.ValueKind == JsonValueKind.String
+                    ? comment.GetString() : null;
+            }
+            catch (JsonException) { return null; }
+        }
     }
 
     /// <summary>

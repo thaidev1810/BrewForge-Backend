@@ -95,6 +95,10 @@ public sealed class CoursesController(CourseService courses) : ControllerBase
     public Task<CourseDetailDto> Return(long id, ReturnCourseRequest request, CancellationToken cancellationToken) =>
         courses.ReturnAsync(id, request, cancellationToken);
 
+    [HttpGet("{id:long}/return-history"), AuthorizeRoles(RoleName.Trainer, RoleName.RdManager)]
+    public Task<IReadOnlyList<CourseReturnHistoryDto>> ReturnHistory(long id, CancellationToken cancellationToken) =>
+        courses.ReturnHistoryAsync(id, cancellationToken);
+
     /// <summary>
     /// OUT_OF_DATE to DRAFT on the version now released for the recipe:
     /// generated modules are regenerated, authored modules are kept (BR-30).

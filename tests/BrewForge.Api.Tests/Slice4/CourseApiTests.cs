@@ -473,6 +473,27 @@ public sealed class CourseApiTests(BrewForgeApiFactory factory)
     }
 
     [Fact]
+    public async Task Course_author_can_read_return_reasons_without_access_to_general_audit()
+    {
+        using var trainer = await factory.ClientForAsync(TestUsers.Trainer);
+        using var manager = await factory.ClientForAsync(TestUsers.RdManager);
+        using var otherTrainer = await factory.ClientForAsync("trainer1");
+        using var learner = await factory.ClientForAsync(TestUsers.Trainee);
+        var courseId = (await factory.NewCourseAsync()).Id();
+        await factory.CompleteAuthoringAsync(courseId);
+        await (await trainer.PostAsync($"{Courses}/{courseId}/submit", null)).ShouldBeAsync(HttpStatusCode.OK);
+        await (await manager.PostAsJsonAsync($"{Courses}/{courseId}/return", new { comment = "   " })).ShouldBeErrorAsync(HttpStatusCode.BadRequest);
+        var before = await (await trainer.GetAsync($"{Courses}/{courseId}/return-history")).ShouldBeAsync(HttpStatusCode.OK);
+        Assert.Equal(0, before.GetArrayLength());
+        await (await manager.PostAsJsonAsync($"{Courses}/{courseId}/return", new { comment = "Cần bổ sung phần xử lý tình huống." })).ShouldBeAsync(HttpStatusCode.OK);
+        var history = await (await trainer.GetAsync($"{Courses}/{courseId}/return-history")).ShouldBeAsync(HttpStatusCode.OK);
+        Assert.Equal("Cần bổ sung phần xử lý tình huống.", history[0].GetProperty("comment").GetString());
+        Assert.True(history[0].GetProperty("returnedBy").GetInt64() > 0);
+        await (await otherTrainer.GetAsync($"{Courses}/{courseId}/return-history")).ShouldBeErrorAsync(HttpStatusCode.Forbidden);
+        await (await learner.GetAsync($"{Courses}/{courseId}/return-history")).ShouldBeErrorAsync(HttpStatusCode.Forbidden);
+    }
+
+    [Fact]
     public async Task Course_cannot_be_deleted()
     {
         using var trainer = await factory.ClientForAsync(TestUsers.Trainer);

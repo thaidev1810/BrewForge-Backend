@@ -89,7 +89,18 @@ public sealed class TrainingPolicyReconciliationApiTests
     [Fact]
     public async Task Attached_schema032_browser_runtime_supports_reconciliation_ui_regression()
     {
-        const string database = "brewforge_test_62d5ec6a09fc4ffbbfea0c958865e09e";
+        // Create the retained database in this run, then attach without reapplying schema or seed.
+        // A UUID from a previous machine/run is not a reproducible fixture.
+        await using var source = new BrewForgeApiFactory();
+        source.RetainStandaloneEvidence();
+        await source.InitializeAsync();
+        var course = await source.NewPublishedCourseAsync();
+        var trainee = await source.WithDbAsync(db => db.Database.SqlQueryRaw<long>(
+            "SELECT id AS \"Value\" FROM app_user WHERE username = 'trainee'").SingleAsync());
+        using (var trainer = await source.ClientForAsync(TestUsers.Trainer))
+            await (await trainer.PostAsJsonAsync("/api/v1/assignments", new
+            { courseId = course.Id(), branchId = 1, employeeIds = new[] { trainee } })).ShouldBeAsync(HttpStatusCode.Created);
+        var database = source.TestDatabaseName;
         const int apiPort = 5114;
         const int frontendPort = 5176;
         var runId = $"policy-ui-regression-{Guid.NewGuid():N}";
