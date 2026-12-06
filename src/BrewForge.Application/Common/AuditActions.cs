@@ -100,6 +100,16 @@ public static class AuditActions
     public const string Withdraw = "WITHDRAW";
     public const string MoveVersion = "MOVE_VERSION";
 
+    /// <summary>
+    /// LIVE to SUSPENDED and back (BR-46). Read back like a withdrawal, so that no sale is recorded for a day on
+    /// which the drink was suspended at the branch.
+    /// </summary>
+    public const string Suspend = "SUSPEND";
+    public const string Resume = "RESUME";
+
+    /// <summary>BR-45: the branch manager confirms that the branch is ready to sell a drink.</summary>
+    public const string ConfirmReadiness = "CONFIRM_READINESS";
+
     public const string Plan = "PLAN";
     public const string Start = "START";
     public const string End = "END";

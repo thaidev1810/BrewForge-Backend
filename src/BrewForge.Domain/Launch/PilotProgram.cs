@@ -250,7 +250,9 @@ public sealed class PilotProgram
     /// </summary>
     /// <param name="launch">The launch status of the branch for the pilot's drink.</param>
     /// <param name="certifiedCount">Counted now, not read from what was stored.</param>
-    public long? GoLive(long branchId, BranchLaunchStatus launch, int certifiedCount, DateTimeOffset now)
+    /// <param name="confirmationRequired">BR-45: the branch has a manager, who must have confirmed readiness.</param>
+    public long? GoLive(long branchId, BranchLaunchStatus launch, int certifiedCount, DateTimeOffset now,
+        bool confirmationRequired = false)
     {
         var branch = EnsureGateApplies(branchId);
         if (launch.BranchId != branchId) throw new ArgumentException("Not the launch status of that branch.", nameof(launch));
@@ -265,7 +267,8 @@ public sealed class PilotProgram
             branch.MarkLive(now);
             return null;
         }
-        var previousVersion = launch.OpenForSale(RecipeVersionId, MinCertifiedStaff, certifiedCount, now);
+        var previousVersion = launch.OpenForSale(RecipeVersionId, MinCertifiedStaff, certifiedCount, now,
+            confirmationRequired);
         branch.MarkLive(now);
         return previousVersion;
     }

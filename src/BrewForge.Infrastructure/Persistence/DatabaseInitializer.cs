@@ -42,7 +42,12 @@ public sealed class DatabaseInitializer(BrewForgeDbContext db, DataSeeder seeder
                 foreach (var (name, sql) in pending)
                 {
                     logger.LogInformation("Applying database script {Script}", name);
-                    await ExecuteAsync(sql);
+                    // 032 predates the repeatable-script convention for this constraint.
+                    // Preserve its recorded SQL/checksum while making reapplication atomic.
+                    var executable = name == "032_training_policy_transition_exception.sql"
+                        ? "ALTER TABLE enrollment DROP CONSTRAINT IF EXISTS ck_enrollment_transition_exception_complete;\n" + sql
+                        : sql;
+                    await ExecuteAsync(executable);
                 }
                 // BE-04: every script now stands in the database (001 too, when it was there already), each as
                 // the build carries it. Recorded so GET /system/info can tell a database that lacks one.

@@ -210,7 +210,11 @@ public sealed class BranchAuditApiTests(BrewForgeApiFactory factory)
     [Fact]
     public async Task Retraining_options_list_the_courses_of_the_audited_sop_and_the_named_staff()
     {
-        var (branch, version) = await ArrangeAsync();
+        // A fresh released SOP with its own published course: the seeded drinks are shared by every test of
+        // the run, and another test may already have built the one PRODUCT course a version may have (BR-18).
+        var branch = await factory.BranchIdAsync("B01");
+        var course = await factory.NewPublishedCourseAsync();
+        var version = course.GetProperty("recipeVersionId").GetInt64();
         var trainee = await factory.UserIdAsync(TestUsers.Trainee);
         using var auditor = await factory.ClientForAsync(TestUsers.Auditor);
 
@@ -222,8 +226,7 @@ public sealed class BranchAuditApiTests(BrewForgeApiFactory factory)
         })).ShouldBeAsync(HttpStatusCode.Created);
         var actionId = audit.GetProperty("correctiveActionId").GetInt64();
 
-        // A published course bound to the audited SOP version is an option; the trainee is named.
-        var course = await factory.NewPublishedCourseAsync(version);
+        // The published course bound to the audited SOP version is an option; the trainee is named.
         var options = await (await auditor.GetAsync($"{Actions}/{actionId}/retraining-options"))
             .ShouldBeAsync(HttpStatusCode.OK);
 

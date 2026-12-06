@@ -53,6 +53,20 @@ PostgreSQL 16 from `%LOCALAPPDATA%\BrewForge` with the same credentials, and
 `scripts/dev-env.ps1` puts a per-user `dotnet` on the PATH of the current
 shell. `scripts/reset-db.ps1` empties the local database.
 
+### Staging (RF-05)
+
+The API and PostgreSQL 16 in containers, the same way on every machine:
+
+```bash
+cp .env.staging.example .env.staging   # set DB_PASSWORD, JWT_SIGNING_KEY, SEED_PASSWORD
+docker compose -f docker-compose.staging.yml --env-file .env.staging up -d --build
+```
+
+The API answers on `http://localhost:5180` (Swagger UI under `/swagger`), applies
+`db/migrations` and seeds the demo data on start-up; the seed only inserts what is
+missing. `scripts/staging-reset.ps1` (or `.sh`) rebuilds staging from an empty
+database. The k6 scripts of `tests/perf` run against it.
+
 ### Seeded users
 
 One user per role, plus a few more so that branch scoping and separation of

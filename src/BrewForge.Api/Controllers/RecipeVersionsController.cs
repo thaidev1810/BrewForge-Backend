@@ -118,10 +118,19 @@ public sealed class RecipeVersionsController(RecipeService recipes, RecipeValida
     public Task<ValidationResultDto> Submit(long id, CancellationToken cancellationToken) =>
         validation.SubmitAsync(id, cancellationToken);
 
-    /// <summary>UC-09. <c>{ "decisions": [ { "stepId": 901, "action": "ACCEPT" | "EDIT" | "REJECT", "editedText": "..." } ] }</c></summary>
+    /// <summary>
+    /// UC-09. <c>{ "note": "...", "decisions": [ { "stepId": 901, "action": "ACCEPT" | "EDIT" | "REJECT",
+    /// "editedText": "...", "comment": "..." } ] }</c>. A REJECT needs a <c>comment</c> saying what to fix (400 otherwise);
+    /// the author is notified when the version comes back.
+    /// </summary>
     [HttpPost("{id:long}/review"), Authorize(Policy = Policies.RdManager)]
     public Task<ReviewResultDto> Review(long id, ReviewRequest request, CancellationToken cancellationToken) =>
         release.ReviewAsync(id, request, cancellationToken);
+
+    /// <summary>Every review round of the version, latest first, with the reviewer's comment on each step.</summary>
+    [HttpGet("{id:long}/reviews"), AuthorizeRoles(RoleName.RdSpecialist, RoleName.RdManager)]
+    public Task<IReadOnlyList<RecipeVersionReviewDto>> Reviews(long id, CancellationToken cancellationToken) =>
+        release.ReviewsAsync(id, cancellationToken);
 
     /// <summary>
     /// UC-10. Re-validates, then seals. 409 MSG-E08 if master data changed,

@@ -157,6 +157,7 @@ public static class AuthorizationMatrix
         new("POST", "/recipe-versions/{id}/repair", Specialist),
         new("POST", "/recipe-versions/{id}/submit", Specialist),
         new("POST", "/recipe-versions/{id}/review", Manager),
+        new("GET", "/recipe-versions/{id}/reviews", [RoleName.RdSpecialist, RoleName.RdManager]),
         new("POST", "/recipe-versions/{id}/release", Manager),
         new("POST", "/recipe-versions/{id}/rollback", Manager),
         new("POST", "/recipes/import-existing", Specialist),
@@ -317,11 +318,14 @@ public static class AuthorizationMatrix
         new("GET", "/pilots/{id}/readiness", Manager),
         new("POST", "/pilots/{id}/start", Manager),
         new("POST", "/pilots/{id}/cancel", Manager),
-        new("POST", "/pilots/{id}/branches/{branchId}/go-live", Manager),
+        // F-16: the branch manager opens the sale at their own branch (403 elsewhere, checked in the service).
+        new("POST", "/pilots/{id}/branches/{branchId}/go-live", [RoleName.RdManager, RoleName.BranchManager]),
         new("GET", "/pilots/{id}/evaluation", Manager),
         new("POST", "/pilots/{id}/decision", Manager),
         new("GET", "/branch-launch-status", [RoleName.RdManager, RoleName.BranchManager]),
         new("POST", "/branch-launch-status/{id}/withdraw", Manager),
+        // BR-45 (F-15): the branch manager confirms that their branch is ready.
+        new("POST", "/branch-launch-status/{id}/confirm-readiness", [RoleName.BranchManager]),
 
         // 11. Change propagation
         new("POST", "/impact-analysis", Manager),

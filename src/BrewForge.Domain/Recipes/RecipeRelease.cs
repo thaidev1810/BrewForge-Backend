@@ -18,8 +18,8 @@ public enum ReviewOutcome
     Rejected,
 }
 
-/// <summary>The manager's decision on one step (UC-09).</summary>
-public sealed record StepDecision(long StepId, ReviewAction Action, string? EditedText);
+/// <summary>The manager's decision on one step (UC-09). A REJECT says why in <see cref="Comment"/>.</summary>
+public sealed record StepDecision(long StepId, ReviewAction Action, string? EditedText, string? Comment = null);
 
 /// <summary>
 /// UC-10. The release of a version, as one decision of the domain: every

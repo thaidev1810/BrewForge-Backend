@@ -15,6 +15,69 @@ Lỗi nghiệp vụ trả về `409` với envelope chuẩn, trường `rule` ch
 
 ---
 
+## 2026-12-05 — UC-09 (WF-01): R&D Manager ghi lý do khi từ chối bước, R&D Specialist đọc được để sửa
+
+### ⚠️ Breaking (hành vi)
+
+- **`REJECT` phải có lý do.** Trong `POST /recipe-versions/{id}/review`, mỗi quyết định `"action": "REJECT"` phải có
+  `comment` (không rỗng, ≤ 500 ký tự). Thiếu → `400`, `details[].field = "decisions[i].comment"`, phiên bản giữ nguyên
+  `VALIDATED`. FE: màn duyệt công thức thêm ô "Lý do" bắt buộc khi chọn Từ chối một bước.
+
+### Mới
+
+- Body review nhận thêm `note` (nhận xét chung, tùy chọn, ≤ 1000 ký tự) và `comment` cho từng bước (tùy chọn với
+  `ACCEPT` / `EDIT`, ≤ 500 ký tự):
+  `{ "note": "...", "decisions": [ { "stepId": 901, "action": "REJECT", "comment": "Liều 25 g vượt chuẩn 18–20 g" } ] }`.
+  Kết quả trả thêm `reviewId`.
+- **`GET /recipe-versions/{id}/reviews`** (R&D Specialist, R&D Manager): mọi vòng duyệt của phiên bản, mới nhất trước:
+  `[{ id, recipeVersionId, reviewerId, reviewerName, outcome, note, reviewedAt,
+  steps: [{ stepOrder, stepText, action, comment }] }]`. `stepText` là nội dung bước **lúc được duyệt** (bước được
+  lưu theo số thứ tự, vì sửa nội dung sẽ tạo lại các bước). FE: ở màn chi tiết phiên bản `REJECTED`, hiện danh sách
+  bước bị từ chối kèm lý do.
+- **Thông báo cho người viết** khi phiên bản bị từ chối hoặc bị người duyệt sửa (`outcome` `REJECTED` / `EDITED`):
+  tiêu đề "Recipe R05 v3 was rejected", nội dung số bước cần xem lại; gắn với công thức (`recipeId`).
+
+### Thay đổi hành vi
+
+- Không đổi trạng thái hay luật duyệt / phát hành. Audit log của review có thêm `note` và `comment` từng bước.
+- Database: migration `029_recipe_review_comments.sql` thêm bảng `recipe_version_review` và `recipe_step_review`
+  (78 bảng, 182 khóa ngoại).
+
+---
+
+## 2026-11-30 — G-13 (WF-04): quản lý chi nhánh xác nhận sẵn sàng, tạm ngưng bán, DISCONTINUE
+
+### ⚠️ Breaking (hành vi)
+
+- **BR-45 — mở bán cần quản lý chi nhánh xác nhận.** `POST /pilots/{id}/branches/{branchId}/go-live` ở một chi nhánh
+  **có** Branch Manager → `409`, `rule: "BR-45"` cho tới khi quản lý đó gọi `confirm-readiness` (bên dưới). Chi nhánh
+  không có Branch Manager thì như cũ (chỉ cần đủ nhân viên có chứng chỉ, BR-23). FE: thêm nút "Xác nhận sẵn sàng"
+  cho Branch Manager ở màn Ra mắt Đồ uống khi món ở `READY`.
+- **Trạng thái mới `SUSPENDED` của `branch-launch-status`** (`status` ∈ `PREPARING`, `READY`, `LIVE`, `SUSPENDED`,
+  `WITHDRAWN`). FE phải hiển thị được giá trị mới (nhãn "Tạm ngưng bán").
+
+### Mới
+
+| Endpoint / trường | Ai dùng | Mô tả |
+|---|---|---|
+| `POST /branch-launch-status/{id}/confirm-readiness` | Branch Manager (chi nhánh của mình) | Xác nhận chi nhánh sẵn sàng bán món. Đếm nhân viên có chứng chỉ ngay lúc gọi: thiếu → `409`, `rule: "BR-45"`; chi nhánh khác → `403`. Trả về `BranchLaunchStatusDto`. Xác nhận mất khi chi nhánh tụt dưới ngưỡng hoặc món được lên kế hoạch lại. |
+| `branchConfirmedAt` trong `GET /branch-launch-status` | R&D Manager, Branch Manager | Thời điểm quản lý chi nhánh xác nhận, `null` nếu chưa. |
+| Branch Manager được gọi `POST /pilots/{id}/branches/{branchId}/go-live` | Branch Manager | Mở bán tại **chi nhánh của mình** (chi nhánh khác → `403`). R&D Manager vẫn mở được mọi chi nhánh. |
+
+### Thay đổi hành vi
+
+- **BR-46 — audit trượt một mục critical ⇒ món chuyển `SUSPENDED` tại chi nhánh**, kèm thông báo "Sale suspended" cho
+  Branch Manager và R&D Manager. Đóng hành động khắc phục (`POST /corrective-actions/{id}/close`) ⇒ món về `LIVE`
+  ("Sale resumed"), trừ khi còn hành động khắc phục khác đang mở cho cùng món ở cùng chi nhánh. Audit trượt vì điểm
+  nhưng không có mục critical: không tạm ngưng.
+- **Doanh số những ngày bị tạm ngưng bị từ chối**: `POST /sales` → `409`, `rule: "BR-46"`; trong `POST /sales/import`
+  là lỗi từng dòng (mã `MSG-E22`). Ngày bắt đầu tạm ngưng và ngày bán lại vẫn nhập được.
+- **`POST /branch-launch-status/{id}/withdraw` nhận cả món đang `SUSPENDED`.**
+- **Quyết định `DISCONTINUE`** (`POST /pilots/{id}/decision`) rút cả chi nhánh đang `SUSPENDED`; khi không còn chi nhánh
+  nào bán món, sản phẩm của công thức chuyển `INACTIVE`.
+
+---
+
 ## 2026-11-18 — BE-02 → BE-05: impact cũ, mã lỗi phiên, thông tin bản chạy, tham chiếu thông báo
 
 ### ⚠️ Breaking (hành vi)

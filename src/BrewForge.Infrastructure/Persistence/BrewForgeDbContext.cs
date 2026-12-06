@@ -46,6 +46,7 @@ public sealed class BrewForgeDbContext(DbContextOptions<BrewForgeDbContext> opti
     public DbSet<Recipe> Recipes => Set<Recipe>();
     public DbSet<RecipeVersion> RecipeVersions => Set<RecipeVersion>();
     public DbSet<ValidationResult> ValidationResults => Set<ValidationResult>();
+    public DbSet<RecipeVersionReview> RecipeVersionReviews => Set<RecipeVersionReview>();
     public DbSet<AiDraftLog> AiDraftLogs => Set<AiDraftLog>();
     public DbSet<Course> Courses => Set<Course>();
     public DbSet<RecipeFeedback> RecipeFeedback => Set<RecipeFeedback>();
@@ -271,6 +272,22 @@ public sealed class BrewForgeDbContext(DbContextOptions<BrewForgeDbContext> opti
         {
             ingredient.Property(i => i.Quantity).HasPrecision(10, 3);
             ingredient.HasIndex(i => new { i.StepId, i.IngredientId }).IsUnique();
+        });
+
+        modelBuilder.Entity<RecipeVersionReview>(review =>
+        {
+            review.HasOne<RecipeVersion>().WithMany().HasForeignKey(r => r.RecipeVersionId).OnDelete(DeleteBehavior.Restrict);
+            review.HasOne<AppUser>().WithMany().HasForeignKey(r => r.ReviewerId).OnDelete(DeleteBehavior.Restrict);
+            review.HasMany(r => r.Steps).WithOne().HasForeignKey(s => s.RecipeVersionReviewId)
+                .OnDelete(DeleteBehavior.Cascade);
+            review.Navigation(r => r.Steps).UsePropertyAccessMode(PropertyAccessMode.Field);
+            review.Ignore(r => r.StepsToRevisit);
+            review.HasIndex(r => new { r.RecipeVersionId, r.ReviewedAt });
+        });
+
+        modelBuilder.Entity<RecipeStepReview>(step =>
+        {
+            step.HasIndex(s => new { s.RecipeVersionReviewId, s.StepOrder }).IsUnique();
         });
 
         modelBuilder.Entity<ValidationResult>(result =>
