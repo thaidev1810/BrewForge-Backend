@@ -152,7 +152,8 @@ public sealed class FullFlowAdditionsTests(BrewForgeApiFactory factory)
     public async Task Trainer_can_ai_populate_course_lessons_and_quiz_then_submit_and_approve()
     {
         using var trainer = await factory.ClientForAsync(TestUsers.Trainer);
-        using var manager = await factory.ClientForAsync(TestUsers.TrainingManager);
+        // Courses are approved by the R&D manager since 2026-11-03 (approve/return moved from the training manager).
+        using var manager = await factory.ClientForAsync(TestUsers.RdManager);
 
         var course = await factory.NewCourseAsync();
         var courseId = course.Id();

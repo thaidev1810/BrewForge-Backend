@@ -148,6 +148,55 @@ public sealed class UserManagementTests(BrewForgeApiFactory factory)
     }
 
     [Fact]
+    public async Task Password_reset_ends_the_sessions_opened_before_it_refresh_tokens_included()
+    {
+        using var admin = await factory.ClientForAsync(TestUsers.Admin);
+        var username = UniqueName();
+        var id = (await (await admin.PostAsJsonAsync(Users, NewUser(username, "TRAINER")))
+            .ShouldBeAsync(HttpStatusCode.Created)).GetProperty("id").GetInt64();
+        var before = await factory.LoginAsync(username, NewPassword);
+        const string reset = "Reset-Test-Passw0rd";
+
+        await (await admin.PutAsJsonAsync($"{Users}/{id}", new
+            {
+                email = $"{username}@brewforge.local", fullName = "Test User", role = "TRAINER", password = reset,
+            }))
+            .ShouldBeAsync(HttpStatusCode.OK);
+
+        // The refresh token issued before the reset no longer opens a session.
+        using var anonymous = factory.CreateClient();
+        await (await anonymous.PostAsJsonAsync("/api/v1/auth/refresh", new { refreshToken = before.RefreshToken }))
+            .ShouldBeErrorAsync(HttpStatusCode.Unauthorized);
+        // A session opened with the new password refreshes as usual.
+        var after = await factory.LoginAsync(username, reset);
+        await (await anonymous.PostAsJsonAsync("/api/v1/auth/refresh", new { refreshToken = after.RefreshToken }))
+            .ShouldBeAsync(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task Editing_an_active_user_who_stays_active_does_not_sign_them_out()
+    {
+        using var admin = await factory.ClientForAsync(TestUsers.Admin);
+        var username = UniqueName();
+        var id = (await (await admin.PostAsJsonAsync(Users, NewUser(username, "TRAINER")))
+            .ShouldBeAsync(HttpStatusCode.Created)).GetProperty("id").GetInt64();
+        var session = await factory.LoginAsync(username, NewPassword);
+
+        // The admin form sends the whole user back, status ACTIVE included, to change the name only.
+        await (await admin.PutAsJsonAsync($"{Users}/{id}", new
+            {
+                email = $"{username}@brewforge.local", fullName = "Renamed User", role = "TRAINER", status = "ACTIVE",
+            }))
+            .ShouldBeAsync(HttpStatusCode.OK);
+
+        using var user = factory.CreateClient();
+        user.DefaultRequestHeaders.Authorization = new("Bearer", session.AccessToken);
+        await (await user.GetAsync("/api/v1/auth/me")).ShouldBeAsync(HttpStatusCode.OK);
+        await (await user.PostAsJsonAsync("/api/v1/auth/refresh", new { refreshToken = session.RefreshToken }))
+            .ShouldBeAsync(HttpStatusCode.OK);
+    }
+
+    [Fact]
     public async Task Administrator_cannot_deactivate_their_own_account()
     {
         using var admin = await factory.ClientForAsync(TestUsers.Admin);
@@ -175,5 +224,119 @@ public sealed class UserManagementTests(BrewForgeApiFactory factory)
             Assert.Equal(b01, user.GetProperty("branchId").GetInt64());
             Assert.False(user.TryGetProperty("passwordHash", out _));
         });
+    }
+
+    [Fact]
+    public async Task Lookup_is_minimal_filtered_and_scoped_to_the_callers_branch()
+    {
+        var b01 = await factory.BranchIdAsync("B01");
+        var b02 = await factory.BranchIdAsync("B02");
+
+        // A trainer (head office) looks up trainees of B01; the result carries only the minimum.
+        using var trainer = await factory.ClientForAsync(TestUsers.Trainer);
+        var page = await (await trainer.GetAsync($"/api/v1/users/lookup?role=TRAINEE&branchId={b01}&size=100"))
+            .ShouldBeAsync(HttpStatusCode.OK);
+        var items = page.GetProperty("items").EnumerateArray().ToList();
+        Assert.NotEmpty(items);
+        Assert.All(items, u =>
+        {
+            Assert.Equal("TRAINEE", u.GetProperty("role").GetString());
+            Assert.Equal(b01, u.GetProperty("branchId").GetInt64());
+            Assert.True(u.GetProperty("active").GetBoolean());
+            Assert.True(u.TryGetProperty("branchName", out _));
+            Assert.False(u.TryGetProperty("email", out _));          // minimal: no e-mail
+            Assert.False(u.TryGetProperty("passwordHash", out _));   // and never the hash
+        });
+
+        // A branch manager of B01 cannot reach B02's people even by asking for branchId=B02.
+        using var manager = await factory.ClientForAsync(TestUsers.BranchManager);
+        var crossBranch = await (await manager.GetAsync($"/api/v1/users/lookup?branchId={b02}&size=100"))
+            .ShouldBeAsync(HttpStatusCode.OK);
+        Assert.Empty(crossBranch.GetProperty("items").EnumerateArray());
+
+        var ownBranch = await (await manager.GetAsync("/api/v1/users/lookup?size=100")).ShouldBeAsync(HttpStatusCode.OK);
+        Assert.NotEmpty(ownBranch.GetProperty("items").EnumerateArray());
+        Assert.All(ownBranch.GetProperty("items").EnumerateArray(), u => Assert.Equal(b01, u.GetProperty("branchId").GetInt64()));
+    }
+
+    [Fact]
+    public async Task Lookup_resolves_stored_ids_including_inactive_but_stays_in_scope()
+    {
+        using var admin = await factory.ClientForAsync(TestUsers.Admin);
+        var b01 = await factory.BranchIdAsync("B01");
+
+        async Task<long> NewB01TraineeAsync()
+        {
+            var created = await (await admin.PostAsJsonAsync(Users, NewUser(UniqueName(), "TRAINEE", b01)))
+                .ShouldBeAsync(HttpStatusCode.Created);
+            return created.GetProperty("id").GetInt64();
+        }
+
+        var active = await NewB01TraineeAsync();
+        var gone = await NewB01TraineeAsync();
+        await (await admin.PostAsync($"{Users}/{gone}/deactivate", null)).ShouldBeAsync(HttpStatusCode.OK);
+
+        // A trainer resolves both stored IDs to labels: the inactive one is included (active=false) so a
+        // historical reference keeps its name.
+        using var trainer = await factory.ClientForAsync(TestUsers.Trainer);
+        var resolved = await (await trainer.GetAsync($"/api/v1/users/lookup?ids={active},{gone}"))
+            .ShouldBeAsync(HttpStatusCode.OK);
+        var byId = resolved.GetProperty("items").EnumerateArray()
+            .ToDictionary(u => u.GetProperty("id").GetInt64(), u => u.GetProperty("active").GetBoolean());
+        Assert.True(byId[active]);
+        Assert.False(byId[gone]);
+
+        // The B02 manager cannot resolve B01 IDs: branch scope holds even when IDs are given.
+        using var b02Manager = await factory.ClientForAsync(TestUsers.BranchManagerB02);
+        var outOfScope = await (await b02Manager.GetAsync($"/api/v1/users/lookup?ids={active},{gone}"))
+            .ShouldBeAsync(HttpStatusCode.OK);
+        Assert.Empty(outOfScope.GetProperty("items").EnumerateArray());
+    }
+
+    [Fact]
+    public async Task Coverage_is_recounted_when_a_certified_user_is_deactivated_or_moved()
+    {
+        using var admin = await factory.ClientForAsync(TestUsers.Admin);
+        var b01 = await factory.BranchIdAsync("B01");
+        var b02 = await factory.BranchIdAsync("B02");
+
+        // A released existing drink the seed already sells at every branch, with coverage not met.
+        var version = await factory.WithDbAsync(db => (from v in db.RecipeVersions
+            join r in db.Recipes on v.RecipeId equals r.Id
+            where r.RecipeCode == "R05" && v.State == BrewForge.Domain.Recipes.VersionState.Released
+            select v.Id).SingleAsync());
+        // Reuse the published course bound to this version if the seed already made one; only the
+        // certificate's course_id matters here, and a version keeps at most one PRODUCT course (BR-18).
+        var existing = await factory.WithDbAsync(db => db.Courses
+            .Where(c => c.RecipeVersionId == version).Select(c => (long?)c.Id).FirstOrDefaultAsync());
+        var course = existing ?? (await factory.NewPublishedCourseAsync(version)).GetProperty("id").GetInt64();
+
+        async Task<long> NewB01TraineeAsync()
+        {
+            var created = await (await admin.PostAsJsonAsync(Users, NewUser(UniqueName(), "TRAINEE", b01)))
+                .ShouldBeAsync(HttpStatusCode.Created);
+            return created.GetProperty("id").GetInt64();
+        }
+        Task<int> CoverageAsync(long branchId) => factory.WithDbAsync(db => db.BranchLaunchStatuses
+            .IgnoreQueryFilters().Where(l => l.BranchId == branchId && l.RecipeVersionId == version)
+            .Select(l => l.CertifiedCount).SingleAsync());
+
+        var t1 = await NewB01TraineeAsync();
+        var t2 = await NewB01TraineeAsync();
+        await factory.CertifyAsync(t1, course, version);
+        await factory.CertifyAsync(t2, course, version);
+
+        // Deactivating one certified trainee recounts B01 to the one who is left: not two (the other
+        // certificate is still valid) and not the stale zero (nothing had recounted before).
+        await (await admin.PostAsync($"{Users}/{t1}/deactivate", null)).ShouldBeAsync(HttpStatusCode.OK);
+        Assert.Equal(1, await CoverageAsync(b01));
+
+        // Reactivating and moving t1 to B02 carries their certified head there: B01 stays 1, B02 becomes 1.
+        await (await admin.PutAsJsonAsync($"{Users}/{t1}", new
+        {
+            email = $"u{t1}@brewforge.local", fullName = "Moved Trainee", role = "TRAINEE", branchId = b02, status = "ACTIVE",
+        })).ShouldBeAsync(HttpStatusCode.OK);
+        Assert.Equal(1, await CoverageAsync(b01));
+        Assert.Equal(1, await CoverageAsync(b02));
     }
 }

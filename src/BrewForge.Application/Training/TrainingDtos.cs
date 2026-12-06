@@ -49,6 +49,9 @@ public sealed record SessionRequest(int? SessionNo, DateOnly? ScheduledDate, Tim
 /// </summary>
 public sealed record OpenClassRequest(IReadOnlyList<long>? TraineeIds);
 
+/// <summary>Why a class is cancelled, told to its learners. Optional.</summary>
+public sealed record CancelClassRequest(string? Reason);
+
 public sealed record OpenClassResultDto(TrainingClassDto Class, IReadOnlyList<long> EnrollmentIds,
     IReadOnlyList<long> SkippedUserIds);
 
@@ -66,12 +69,35 @@ public sealed record AttendanceEntryRequest(long? EnrollmentId, AttendanceStatus
 
 // ---------------------------------------------------------------- learning
 
+public sealed record TrainingPolicyDto(DateOnly AssignedOn, string TimeZone, long? RegulationId,
+    int DueDays, int MaxRetakes, int MinAttendancePct, DateTimeOffset? DueExclusiveAt, string Provenance,
+    string ReconciliationStatus, int EffectiveMaxRetakes, int EffectiveMinAttendancePct,
+    TrainingPolicyTransitionDto? TransitionException)
+{
+    public static TrainingPolicyDto From(Enrollment e) => new(e.PolicyAssignedOn, e.PolicyTimeZone,
+        e.PolicyRegulationId, e.PolicyDueDays, e.PolicyMaxRetakes, e.PolicyMinAttendancePct, e.DueExclusiveAt,
+        e.PolicyProvenance, e.PolicyReconciliationStatus, e.PolicyMaxRetakes, e.PolicyMinAttendancePct,
+        e.PolicyReconciliationStatus == "TRANSITION_EXCEPTION" ? new TrainingPolicyTransitionDto(
+            e.TransitionCycleStartedAt!.Value, e.TransitionReconstructedDueDays!.Value, e.TransitionReconstructedMaxRetakes!.Value,
+            e.TransitionReconstructedMinAttendancePct!.Value, e.TransitionReason!, e.TransitionSourceAuditIds!,
+            e.TransitionApprovedBy!.Value, e.TransitionApprovedAt!.Value) : null);
+}
+
+public sealed record TrainingPolicyTransitionDto(DateTimeOffset CycleStartedAt, int ReconstructedDueDays, int ReconstructedMaxRetakes,
+    int ReconstructedMinAttendancePct, string Reason, IReadOnlyList<long> SourceAuditIds,
+    long ApprovedBy, DateTimeOffset ApprovedAt);
+
 public sealed record EnrollmentDto(long Id, long CourseId, string CourseTitle, CourseType CourseType,
     long? RecipeVersionId, long? TrainingClassId, long UserId, DateOnly? DueDate, int ProgressPercent,
-    EnrollmentState State, DateTimeOffset EnrolledAt, DateTimeOffset? CompletedAt, bool Overdue);
+    EnrollmentState State, DateTimeOffset EnrolledAt, DateTimeOffset? CompletedAt, bool Overdue, TrainingPolicyDto Policy);
 
 /// <summary>A module as the trainee sees it: the rendered lessons, and whether it is done.</summary>
-public sealed record EnrollmentModuleDto(CourseModuleDto Module, bool Completed, DateTimeOffset? CompletedAt);
+/// <summary>A module as the learner sees it: its lessons, which of them are read, and whether it is complete.</summary>
+public sealed record EnrollmentModuleDto(CourseModuleDto Module, bool Completed, DateTimeOffset? CompletedAt,
+    int LessonsRead = 0, int LessonsTotal = 0, IReadOnlyList<long>? ReadLessonIds = null);
+
+/// <summary>The answer to marking a lesson read: the enrolment, and whether that finished its module.</summary>
+public sealed record LessonCompletionDto(EnrollmentDto Enrollment, long CourseModuleId, bool ModuleCompleted);
 
 public sealed record MissingModuleDto(long CourseModuleId, ModuleType ModuleType);
 

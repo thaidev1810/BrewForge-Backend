@@ -20,17 +20,38 @@ public static class NotificationExtensions
     /// e-mail and Web Push, both in the same transaction as the next save:
     /// a notification never exists for a change that was not stored.
     /// </summary>
+    /// <param name="about">
+    /// BE-05: the row the notification is about, when its id is not known yet (a row saved in the same step).
+    /// Without it, the most specific id of <paramref name="context"/> is taken (<see cref="NotificationReference.ByPriority"/>).
+    /// </param>
     public static void Notify(this IBrewForgeDbContext db, long userId, string subject, string message,
-        DateTimeOffset now, object? context = null)
+        DateTimeOffset now, object? context = null, (string Type, Func<long> Id)? about = null)
     {
         var payload = new JsonObject { ["subject"] = subject, ["message"] = message };
-        if (context is not null && JsonSerializer.SerializeToNode(context, Web) is JsonObject extra)
+        var extra = context is null ? null : JsonSerializer.SerializeToNode(context, Web) as JsonObject;
+        if (extra is not null)
         {
             foreach (var (key, value) in extra.ToList()) payload[key] = value?.DeepClone();
         }
 
         db.Audit(AuditEntities.User, () => userId, AuditActions.Notify, payload);
-        db.Notifications.Add(new Notification(userId, subject, message, now));
+        var notification = new Notification(userId, subject, message, now);
+        var contextJson = extra?.ToJsonString();
+        if (about is { } reference)
+        {
+            notification.About(reference.Type, reference.Id, contextJson);
+        }
+        else if (extra is not null
+                 && NotificationReference.ByPriority.FirstOrDefault(p => extra[p.ContextKey] is JsonValue) is { Type: not null } found
+                 && extra[found.ContextKey]!.GetValue<long>() is var id and > 0)
+        {
+            notification.About(found.Type, () => id, contextJson);
+        }
+        else
+        {
+            notification.WithContext(contextJson);
+        }
+        db.Notifications.Add(notification);
     }
 }
 
@@ -44,8 +65,23 @@ public sealed record PushSubscriptionDto(long Id, string Endpoint, DateTimeOffse
 /// <summary>What a browser needs before it can subscribe. <c>PublicKey</c> is null while push is not configured.</summary>
 public sealed record PushConfigDto(bool Enabled, string? PublicKey);
 
-public sealed record MyNotificationDto(long Id, string Subject, string Message, DeliveryStatus EmailStatus,
-    DeliveryStatus PushStatus, DateTimeOffset CreatedAt, DateTimeOffset? ProcessedAt);
+/// <summary>A notification as its user reads it in the application.</summary>
+/// <param name="ReferenceType">BE-05: what to open (<see cref="NotificationReference"/>); null when nothing.</param>
+/// <param name="ReferenceId">The id of that row.</param>
+/// <param name="Context">Every id the notification was raised with, e.g. <c>{ branchId, recipeId, recipeVersionId }</c>.</param>
+/// <param name="EmailStatus">Delivery by e-mail; with <paramref name="PushStatus"/> and <paramref name="ProcessedAt"/>, what the web app shows beside each notification.</param>
+public sealed record NotificationDto(long Id, string Subject, string Message, DateTimeOffset CreatedAt,
+    DateTimeOffset? ReadAt, bool Read, string? ReferenceType, long? ReferenceId, JsonElement? Context,
+    DeliveryStatus EmailStatus = DeliveryStatus.Pending, DeliveryStatus PushStatus = DeliveryStatus.Pending,
+    DateTimeOffset? ProcessedAt = null)
+{
+    public static NotificationDto From(Notification n) =>
+        new(n.Id, n.Subject, n.Message, n.CreatedAt, n.ReadAt, n.ReadAt is not null, n.ReferenceType, n.ReferenceId,
+            n.ContextJson is null ? null : JsonSerializer.Deserialize<JsonElement>(n.ContextJson),
+            n.EmailStatus, n.PushStatus, n.ProcessedAt);
+}
+
+public sealed record UnreadCountDto(int Count);
 
 /// <summary>How many notifications one run of the dispatcher handled.</summary>
 public sealed record DispatchResult(int Processed, int Emails, int Pushes);
@@ -62,21 +98,6 @@ public sealed class NotificationService(IBrewForgeDbContext db, IEmailSender ema
     private static readonly JsonSerializerOptions Web = new(JsonSerializerDefaults.Web);
 
     public PushConfigDto PushConfig() => new(push.IsConfigured, push.PublicKey);
-
-    private static readonly SortMap<Notification> NotificationSorting = new SortMap<Notification>("createdAt,desc", n => n.Id)
-        .Add("id", n => n.Id)
-        .Add("createdAt", n => n.CreatedAt);
-
-    public async Task<PagedResult<MyNotificationDto>> MyNotificationsAsync(PageQuery paging,
-        CancellationToken cancellationToken)
-    {
-        var userId = currentUser.RequireUserId();
-        var query = db.Notifications.AsNoTracking().Where(n => n.UserId == userId);
-        return await query.ToPagedAsync(paging, NotificationSorting,
-            n => new MyNotificationDto(n.Id, n.Subject, n.Message, n.EmailStatus, n.PushStatus, n.CreatedAt,
-                n.ProcessedAt),
-            cancellationToken);
-    }
 
     public async Task<IReadOnlyList<PushSubscriptionDto>> MySubscriptionsAsync(CancellationToken cancellationToken)
     {
@@ -107,6 +128,53 @@ public sealed class NotificationService(IBrewForgeDbContext db, IEmailSender ema
         return new PushSubscriptionDto(stored.Id, stored.Endpoint, stored.CreatedAt);
     }
 
+    // ---------------------------------------------------------------- the inbox
+
+    private static readonly SortMap<Notification> InboxSorting = new SortMap<Notification>("id,desc", n => n.Id)
+        .Add("id", n => n.Id)
+        .Add("createdAt", n => n.CreatedAt);
+
+    /// <summary>The caller's notifications, latest first; <paramref name="unread"/> narrows them to those not read.</summary>
+    public async Task<PagedResult<NotificationDto>> MyNotificationsAsync(PageQuery paging, bool? unread,
+        CancellationToken cancellationToken)
+    {
+        var userId = currentUser.RequireUserId();
+        var query = db.Notifications.AsNoTracking().Where(n => n.UserId == userId);
+        if (unread == true) query = query.Where(n => n.ReadAt == null);
+        return await query.ToPagedAsync(paging, InboxSorting, NotificationDto.From, cancellationToken);
+    }
+
+    public async Task<UnreadCountDto> UnreadCountAsync(CancellationToken cancellationToken)
+    {
+        var userId = currentUser.RequireUserId();
+        return new UnreadCountDto(await db.Notifications.CountAsync(n => n.UserId == userId && n.ReadAt == null,
+            cancellationToken));
+    }
+
+    /// <summary>Marks one of the caller's notifications read. Somebody else's does not exist for them.</summary>
+    public async Task<NotificationDto> MarkReadAsync(long id, CancellationToken cancellationToken)
+    {
+        var userId = currentUser.RequireUserId();
+        var notification = await db.Notifications.SingleOrDefaultAsync(n => n.Id == id && n.UserId == userId,
+                               cancellationToken)
+                           ?? throw DomainException.NotFound("Notification", id);
+        notification.MarkRead(clock.GetUtcNow());
+        await db.SaveChangesAsync(cancellationToken);
+        return NotificationDto.From(notification);
+    }
+
+    /// <summary>Marks every unread notification of the caller read. Returns how many there were.</summary>
+    public async Task<UnreadCountDto> MarkAllReadAsync(CancellationToken cancellationToken)
+    {
+        var userId = currentUser.RequireUserId();
+        var unread = await db.Notifications.Where(n => n.UserId == userId && n.ReadAt == null)
+            .ToListAsync(cancellationToken);
+        var now = clock.GetUtcNow();
+        foreach (var notification in unread) notification.MarkRead(now);
+        await db.SaveChangesAsync(cancellationToken);
+        return new UnreadCountDto(unread.Count);
+    }
+
     /// <summary>Forgets a browser of the caller. Somebody else's does not exist for them.</summary>
     public async Task UnsubscribeAsync(string? endpoint, CancellationToken cancellationToken)
     {
@@ -130,39 +198,52 @@ public sealed class NotificationService(IBrewForgeDbContext db, IEmailSender ema
     /// </summary>
     public async Task<DispatchResult> DispatchPendingAsync(CancellationToken cancellationToken)
     {
-        var pending = await db.Notifications.Where(n => n.ProcessedAt == null).OrderBy(n => n.Id).Take(BatchSize)
-            .ToListAsync(cancellationToken);
-        if (pending.Count == 0) return new DispatchResult(0, 0, 0);
+        var (processed, emails, pushes) = (0, 0, 0);
 
-        var userIds = pending.Select(n => n.UserId).Distinct().ToList();
-        var users = await db.Users.IgnoreQueryFilters().AsNoTracking().Where(u => userIds.Contains(u.Id))
-            .ToDictionaryAsync(u => u.Id, cancellationToken);
-        var browsers = (await db.PushSubscriptions.Where(s => userIds.Contains(s.UserId)).ToListAsync(cancellationToken))
-            .ToLookup(s => s.UserId);
-        var gone = new HashSet<PushSubscription>();
-
-        var (emails, pushes) = (0, 0);
-        foreach (var notification in pending)
+        // Drain the whole backlog, but touch each notification at most once in this round: the cursor
+        // moves past what was handled, so a channel that fails here (the row stays PENDING) is not
+        // picked up again until the next run. That gives the retry a gap and keeps one failing channel
+        // from burning through all of its attempts in a single round, or blocking the ones behind it.
+        long afterId = 0;
+        while (true)
         {
-            var user = users.GetValueOrDefault(notification.UserId);
-            var reachable = user is { Status: UserStatus.Active };
+            var pending = await db.Notifications.Where(n => n.ProcessedAt == null && n.Id > afterId)
+                .OrderBy(n => n.Id).Take(BatchSize).ToListAsync(cancellationToken);
+            if (pending.Count == 0) break;
+            afterId = pending[^1].Id;
 
-            var byEmail = notification.EmailStatus != DeliveryStatus.Pending ? DeliveryOutcome.Untouched
-                : !reachable || !email.IsConfigured ? DeliveryOutcome.Skipped
-                : await SendEmailAsync(user!, notification, cancellationToken);
-            var byPush = notification.PushStatus != DeliveryStatus.Pending ? DeliveryOutcome.Untouched
-                : !reachable || !push.IsConfigured ? DeliveryOutcome.Skipped
-                : await SendPushAsync(browsers[notification.UserId].Where(b => !gone.Contains(b)).ToList(), notification,
-                    gone, cancellationToken);
+            var userIds = pending.Select(n => n.UserId).Distinct().ToList();
+            var users = await db.Users.IgnoreQueryFilters().AsNoTracking().Where(u => userIds.Contains(u.Id))
+                .ToDictionaryAsync(u => u.Id, cancellationToken);
+            var browsers = (await db.PushSubscriptions.Where(s => userIds.Contains(s.UserId)).ToListAsync(cancellationToken))
+                .ToLookup(s => s.UserId);
+            var gone = new HashSet<PushSubscription>();
 
-            notification.RecordAttempt(byEmail, byPush, clock.GetUtcNow());
-            if (byEmail.Status == DeliveryStatus.Sent) emails++;
-            if (byPush.Status == DeliveryStatus.Sent) pushes++;
+            foreach (var notification in pending)
+            {
+                var user = users.GetValueOrDefault(notification.UserId);
+                var reachable = user is { Status: UserStatus.Active };
+
+                var byEmail = notification.EmailStatus != DeliveryStatus.Pending ? DeliveryOutcome.Untouched
+                    : !reachable || !email.IsConfigured ? DeliveryOutcome.Skipped
+                    : await SendEmailAsync(user!, notification, cancellationToken);
+                var byPush = notification.PushStatus != DeliveryStatus.Pending ? DeliveryOutcome.Untouched
+                    : !reachable || !push.IsConfigured ? DeliveryOutcome.Skipped
+                    : await SendPushAsync(browsers[notification.UserId].Where(b => !gone.Contains(b)).ToList(), notification,
+                        gone, cancellationToken);
+
+                notification.RecordAttempt(byEmail, byPush, clock.GetUtcNow());
+                if (byEmail.Status == DeliveryStatus.Sent) emails++;
+                if (byPush.Status == DeliveryStatus.Sent) pushes++;
+            }
+
+            db.PushSubscriptions.RemoveRange(gone);
+            await db.SaveChangesAsync(cancellationToken);
+            processed += pending.Count;
+            if (pending.Count < BatchSize) break;
         }
 
-        db.PushSubscriptions.RemoveRange(gone);
-        await db.SaveChangesAsync(cancellationToken);
-        return new DispatchResult(pending.Count, emails, pushes);
+        return new DispatchResult(processed, emails, pushes);
     }
 
     private async Task<DeliveryOutcome> SendEmailAsync(AppUser user, Notification notification,

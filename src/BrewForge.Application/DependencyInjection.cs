@@ -31,6 +31,9 @@ public static class DependencyInjection
         services.AddScoped<SettingsService>();
         services.AddScoped<QuestionBankService>();
         services.AddScoped<PracticalScheduleService>();
+        services.AddScoped<WorkshopService>();
+        services.AddScoped<TrainerQualificationService>();
+        services.AddScoped<LearningRequestService>();
         services.AddScoped<AssignmentService>();
         services.AddScoped<SkillService>();
         services.AddScoped<EvidenceService>();
@@ -41,14 +44,17 @@ public static class DependencyInjection
         services.AddScoped<RecipeValidationService>();
         services.AddScoped<RecipeDraftingService>();
         services.AddScoped<RecipeReleaseService>();
+        services.AddScoped<RecipeFeedbackService>();
 
         services.AddScoped<CourseRenderer>();
         services.AddScoped<CourseService>();
 
         services.AddScoped<EnrollmentEvaluator>();
         services.AddScoped<TrainingRegulationService>();
+        services.AddScoped<TrainingPolicyReconciliationService>();
         services.AddScoped<TrainingClassService>();
         services.AddScoped<LearningService>();
+        services.AddScoped<LearningPathService>();
         services.AddScoped<AssessmentService>();
         services.AddScoped<LaunchReadinessService>();
         services.AddScoped<LaunchHistory>();
@@ -62,6 +68,8 @@ public static class DependencyInjection
 
         services.AddScoped<SalesService>();
         services.AddScoped<PosImportService>();
+        services.AddScoped<Inventory.StockService>();
+        services.AddScoped<Inventory.BranchInventoryService>();
         services.AddScoped<SalesAnalyticsService>();
         services.AddScoped<DashboardService>();
         services.AddScoped<IntelligenceService>();

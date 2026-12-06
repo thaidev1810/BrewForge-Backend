@@ -25,7 +25,6 @@ public static class DependencyInjection
         services.Configure<SeedOptions>(configuration.GetSection(SeedOptions.Section));
 
         services.TryAddSingleton<TimeProvider>(new DatabasePrecisionTimeProvider(TimeProvider.System));
-
         services.AddDbContext<BrewForgeDbContext>((provider, options) =>
         {
             var connectionString = provider.GetRequiredService<IConfiguration>()
@@ -41,15 +40,19 @@ public static class DependencyInjection
 
         services.AddScoped<DataSeeder>();
         services.AddScoped<DatabaseInitializer>();
+        services.AddScoped<SystemInfoReader>();
 
         services.AddSingleton<IPasswordHasher, Argon2idPasswordHasher>();
         services.AddSingleton<ITokenService, JwtTokenService>();
 
         services.AddSingleton<IPosFileReader, PosFileReader>();
         services.AddSingleton<IReportExporter, ReportExporter>();
+        services.AddSingleton<IDocumentTextReader, DocumentTextReader>();
 
         services.Configure<StorageOptions>(configuration.GetSection(StorageOptions.Section));
         services.AddSingleton<IPracticalVideoStorage, LocalPracticalVideoStorage>();
+        services.AddSingleton<ILessonMediaStorage, LocalLessonMediaStorage>();
+        services.AddSingleton<IImageContentValidator, ImageContentValidator>();
 
         services.Configure<EmailOptions>(configuration.GetSection(EmailOptions.Section));
         services.AddSingleton<IEmailSender, SmtpEmailSender>();

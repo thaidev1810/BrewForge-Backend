@@ -1,5 +1,6 @@
 using BrewForge.Application.Abstractions;
 using BrewForge.Application.Common;
+using BrewForge.Application.Launch;
 using BrewForge.Application.MasterData;
 using BrewForge.Application.Notifications;
 using BrewForge.Domain.Common;
@@ -42,7 +43,7 @@ public sealed record AuditSummaryDto(DateOnly From, DateOnly To, int Audits, int
 /// never changed; a failed one raises a corrective action.
 /// </summary>
 public sealed class QualityAuditService(IBrewForgeDbContext db, ICurrentUser currentUser, TimeProvider clock,
-    SettingsService settings)
+    SettingsService settings, LaunchHistory launchHistory)
 {
     private static readonly SortMap<BranchAudit> Sorting = new SortMap<BranchAudit>("auditedAt,desc", a => a.Id)
         .Add("id", a => a.Id)
@@ -132,6 +133,22 @@ public sealed class QualityAuditService(IBrewForgeDbContext db, ICurrentUser cur
                     new { action.BranchAuditId, action.RetrainingRequired, action.EmployeeIds });
                 await NotifyAsync(audit, action, branch.BranchCode, now, cancellationToken);
                 await db.SaveChangesAsync(cancellationToken);
+
+                // G-19: each named employee's duty to retrain, open until a cycle linked to it is passed.
+                if (action.RetrainingRequired && action.EmployeeIds.Length > 0)
+                {
+                    foreach (var employeeId in action.EmployeeIds)
+                    {
+                        db.RetrainingObligations.Add(new RetrainingObligation(action.Id, employeeId, legacy: false, now));
+                    }
+                    await db.SaveChangesAsync(cancellationToken);
+                }
+
+                // BR-46 (F-16): a failed critical item stops the sale of the drink at the branch until the action closes.
+                if (audit.Items.Any(item => item.Critical && !item.Passed))
+                {
+                    await SuspendSaleAsync(branch.Id, version.RecipeId, audit.Id, now, cancellationToken);
+                }
             }
 
             return (await ToDtosAsync([audit], cancellationToken, action?.Id))[0];
@@ -139,6 +156,26 @@ public sealed class QualityAuditService(IBrewForgeDbContext db, ICurrentUser cur
     }
 
     /// <summary>The month asked for (the current one by default): counts, open actions, compliance per branch.</summary>
+    private async Task SuspendSaleAsync(long branchId, long recipeId, long branchAuditId, DateTimeOffset now,
+        CancellationToken cancellationToken)
+    {
+        var launch = await db.BranchLaunchStatuses.IgnoreQueryFilters()
+            .SingleOrDefaultAsync(l => l.BranchId == branchId && l.RecipeId == recipeId, cancellationToken);
+        if (launch is not { IsLive: true }) return;
+
+        launch.Suspend();
+        launchHistory.RecordSuspension(launch, branchAuditId);
+        var drink = await LaunchNotices.DrinkAsync(db, recipeId, launch.RecipeVersionId, cancellationToken);
+        var branchCode = await LaunchNotices.BranchAsync(db, branchId, cancellationToken);
+        var people = (await LaunchNotices.BranchManagersOfAsync(db, branchId, cancellationToken))
+            .Concat(await LaunchNotices.HoldersOfAsync(db, RoleName.RdManager, cancellationToken));
+        LaunchNotices.Tell(db, people, "Sale suspended",
+            $"The sale of '{drink}' at {branchCode} is suspended after a failed critical audit item. "
+            + "It resumes when the corrective action is closed.",
+            now, new { branchId, recipeId, launch.RecipeVersionId, branchAuditId });
+        await db.SaveChangesAsync(cancellationToken);
+    }
+
     public async Task<AuditSummaryDto> SummaryAsync(DateOnly? from, DateOnly? to, CancellationToken cancellationToken)
     {
         var today = DateOnly.FromDateTime(clock.GetUtcNow().UtcDateTime);

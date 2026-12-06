@@ -75,8 +75,8 @@ public static class AssessmentScenario
             .Select(item => item.GetProperty("recipeStepId").GetInt64()),
     ];
 
-    /// <summary>What stands in for a recording in the tests. Its content is never looked at, only kept.</summary>
-    public static byte[] SampleVideo { get; } = [.. Enumerable.Range(0, 5000).Select(i => (byte)(i % 251))];
+    /// <summary>A playable synthetic geometric MP4; never evidence of real-world practical skill.</summary>
+    public static byte[] SampleVideo { get; } = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "Fixtures", "synthetic-practical.mp4"));
 
     /// <summary>The trainer uploads the recording of the practical of the learner.</summary>
     public static async Task<HttpResponseMessage> UploadPracticalVideoAsync(this BrewForgeApiFactory factory,

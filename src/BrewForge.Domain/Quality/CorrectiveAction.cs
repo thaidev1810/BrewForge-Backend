@@ -37,7 +37,7 @@ public sealed class CorrectiveAction : INeverDeleted
     public static CorrectiveAction Raise(BranchAudit audit, DateTimeOffset now, bool retrainingRequired,
         IEnumerable<long> employeeIds, DateOnly? dueDate)
     {
-        var description = "Deviations: " + string.Join("; ", audit.Deviations().Select(Describe));
+        var description = "Deviations: " + string.Join("; ", audit.Deviations.Select(Describe));
         if (description.Length > 1000) description = description[..997] + "...";
 
         return new CorrectiveAction

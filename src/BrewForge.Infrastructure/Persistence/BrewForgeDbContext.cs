@@ -6,6 +6,7 @@ using BrewForge.Domain.Common;
 using BrewForge.Domain.Courses;
 using BrewForge.Domain.Identity;
 using BrewForge.Domain.Impact;
+using BrewForge.Domain.Inventory;
 using BrewForge.Domain.Launch;
 using BrewForge.Domain.MasterData;
 using BrewForge.Domain.Notifications;
@@ -45,28 +46,58 @@ public sealed class BrewForgeDbContext(DbContextOptions<BrewForgeDbContext> opti
     public DbSet<Recipe> Recipes => Set<Recipe>();
     public DbSet<RecipeVersion> RecipeVersions => Set<RecipeVersion>();
     public DbSet<ValidationResult> ValidationResults => Set<ValidationResult>();
+    public DbSet<RecipeVersionReview> RecipeVersionReviews => Set<RecipeVersionReview>();
     public DbSet<AiDraftLog> AiDraftLogs => Set<AiDraftLog>();
     public DbSet<Course> Courses => Set<Course>();
+    public DbSet<RecipeFeedback> RecipeFeedback => Set<RecipeFeedback>();
+    public DbSet<LessonMedia> LessonMedia => Set<LessonMedia>();
     public DbSet<TrainingRegulation> TrainingRegulations => Set<TrainingRegulation>();
     public DbSet<TrainingClass> TrainingClasses => Set<TrainingClass>();
     public DbSet<Enrollment> Enrollments => Set<Enrollment>();
+    public DbSet<WorkshopRequirement> WorkshopRequirements => Set<WorkshopRequirement>();
+    public DbSet<WorkshopEnrollmentRequirement> WorkshopEnrollmentRequirements => Set<WorkshopEnrollmentRequirement>();
+    public DbSet<WorkshopSession> WorkshopSessions => Set<WorkshopSession>();
+    public DbSet<WorkshopParticipant> WorkshopParticipants => Set<WorkshopParticipant>();
+    public DbSet<WorkshopTeachingScope> WorkshopTeachingScopes => Set<WorkshopTeachingScope>();
+    public DbSet<WorkshopUsage> WorkshopUsages => Set<WorkshopUsage>();
+    public DbSet<TrainerQualificationRound> TrainerQualificationRounds => Set<TrainerQualificationRound>();
+    public DbSet<TrainerQualificationCandidate> TrainerQualificationCandidates => Set<TrainerQualificationCandidate>();
+    public DbSet<TrainerExpertAssignment> TrainerExpertAssignments => Set<TrainerExpertAssignment>();
+    public DbSet<TrainerQualificationSession> TrainerQualificationSessions => Set<TrainerQualificationSession>();
+    public DbSet<TrainerQualificationAttendance> TrainerQualificationAttendances => Set<TrainerQualificationAttendance>();
+    public DbSet<TrainerQualificationEvaluation> TrainerQualificationEvaluations => Set<TrainerQualificationEvaluation>();
+    public DbSet<TrainerQualificationRecording> TrainerQualificationRecordings => Set<TrainerQualificationRecording>();
     public DbSet<Attendance> Attendances => Set<Attendance>();
     public DbSet<PracticalVideo> PracticalVideos => Set<PracticalVideo>();
     public DbSet<Certificate> Certificates => Set<Certificate>();
     public DbSet<BranchLaunchStatus> BranchLaunchStatuses => Set<BranchLaunchStatus>();
     public DbSet<SalesRecord> SalesRecords => Set<SalesRecord>();
+    public DbSet<PosImportIdempotency> PosImportIdempotencies => Set<PosImportIdempotency>();
+    public DbSet<StockLot> StockLots => Set<StockLot>();
+    public DbSet<StockEntry> StockEntries => Set<StockEntry>();
+    public DbSet<SalesStockBasis> SalesStockBases => Set<SalesStockBasis>();
+    public DbSet<BranchAsset> BranchAssets => Set<BranchAsset>();
+    public DbSet<ServiceHold> ServiceHolds => Set<ServiceHold>();
+    public DbSet<StockTransfer> StockTransfers => Set<StockTransfer>();
+    public DbSet<StockCommand> StockCommands => Set<StockCommand>();
+    public DbSet<StockReceipt> StockReceipts => Set<StockReceipt>();
+    public DbSet<StockCount> StockCounts => Set<StockCount>();
     public DbSet<PilotProgram> PilotPrograms => Set<PilotProgram>();
     public DbSet<ChangeImpact> ChangeImpacts => Set<ChangeImpact>();
+    public DbSet<ImpactRunHeader> ImpactRuns => Set<ImpactRunHeader>();
     public DbSet<Notification> Notifications => Set<Notification>();
     public DbSet<PushSubscription> PushSubscriptions => Set<PushSubscription>();
     public DbSet<BranchAudit> BranchAudits => Set<BranchAudit>();
     public DbSet<CorrectiveAction> CorrectiveActions => Set<CorrectiveAction>();
+    public DbSet<RetrainingObligation> RetrainingObligations => Set<RetrainingObligation>();
 
     /// <summary>
     /// Read by the query filters below. A member of the context, not a
     /// captured value, so it is evaluated for every query of every request.
     /// </summary>
     private long? BranchScope => currentUser.RestrictedToBranchId;
+    private long? CallerUserId => currentUser.UserId;
+    private bool CallerIsTrainer => currentUser.Role == RoleName.Trainer;
 
     public void Audit(string entityType, Func<long> entityId, string action, object? payload = null,
         long? actorUserId = null) =>
@@ -101,6 +132,12 @@ public sealed class BrewForgeDbContext(DbContextOptions<BrewForgeDbContext> opti
             branch.HasQueryFilter(b => BranchScope == null || b.Id == BranchScope);
         });
 
+        modelBuilder.Entity<Ingredient>(ingredient =>
+        {
+            ingredient.Property(i => i.BrewTempMinC).HasPrecision(5, 1);
+            ingredient.Property(i => i.BrewTempMaxC).HasPrecision(5, 1);
+        });
+
         modelBuilder.Entity<StandardEquipment>(equipment =>
         {
             equipment.Property(e => e.MinThreshold).HasPrecision(10, 3);
@@ -128,6 +165,9 @@ public sealed class BrewForgeDbContext(DbContextOptions<BrewForgeDbContext> opti
         {
             audit.HasMany(a => a.Items).WithOne().HasForeignKey(i => i.BranchAuditId).OnDelete(DeleteBehavior.Cascade);
             audit.Navigation(a => a.Items).UsePropertyAccessMode(PropertyAccessMode.Field);
+            // Deviations is a computed view over Items, not a second relationship: without this
+            // EF treats it as a navigation and adds a stray "branch_audit_id1" foreign key.
+            audit.Ignore(a => a.Deviations);
             // A store-level caller sees only the audits of its own branch.
             audit.HasQueryFilter(a => BranchScope == null || a.BranchId == BranchScope);
         });
@@ -138,11 +178,35 @@ public sealed class BrewForgeDbContext(DbContextOptions<BrewForgeDbContext> opti
             action.HasQueryFilter(a => BranchScope == null || a.BranchId == BranchScope);
         });
 
+        modelBuilder.Entity<RetrainingObligation>(obligation =>
+        {
+            // One duty per employee per action: a repeated or concurrent assignment cannot make a second.
+            obligation.HasIndex(o => new { o.CorrectiveActionId, o.EmployeeId }).IsUnique();
+            obligation.Property(o => o.ExemptReason).HasMaxLength(RetrainingObligation.MaxReasonLength);
+        });
+
         ConfigureRecipes(modelBuilder);
         ConfigureCourses(modelBuilder);
         ConfigureTraining(modelBuilder);
 
+        modelBuilder.Entity<Lesson>(lesson =>
+        {
+            lesson.HasMany(l => l.Media).WithOne().HasForeignKey(media => media.LessonId)
+                .OnDelete(DeleteBehavior.Cascade);
+            lesson.Navigation(l => l.Media).UsePropertyAccessMode(PropertyAccessMode.Field);
+        });
+
+        // Read by who may see it, which depends on the role and not only on the branch: see RecipeFeedbackService.Visible.
+        modelBuilder.Entity<RecipeFeedback>();
+
+        modelBuilder.Entity<LessonMedia>(media =>
+        {
+            media.Property(m => m.Sha256).HasMaxLength(64).IsFixedLength();
+            media.HasIndex(m => m.StorageKey).IsUnique();
+        });
+
         ApplySchemaConventions(modelBuilder);
+
     }
 
     /// <summary>
@@ -162,10 +226,32 @@ public sealed class BrewForgeDbContext(DbContextOptions<BrewForgeDbContext> opti
                 .OnDelete(DeleteBehavior.Cascade);
             version.Navigation(v => v.Steps).UsePropertyAccessMode(PropertyAccessMode.Field);
             version.HasIndex(v => new { v.RecipeId, v.VersionNo }).IsUnique();
+            version.HasMany(v => v.Variants).WithOne().HasForeignKey(variant => variant.RecipeVersionId)
+                .OnDelete(DeleteBehavior.Cascade);
+            version.Navigation(v => v.Variants).UsePropertyAccessMode(PropertyAccessMode.Field);
         });
+
+        modelBuilder.Entity<RecipeVariant>(variant =>
+        {
+            variant.Property(v => v.Scale).HasPrecision(5, 3);
+            variant.HasMany(v => v.Ingredients).WithOne().HasForeignKey(i => i.RecipeVariantId)
+                .OnDelete(DeleteBehavior.Cascade);
+            variant.Navigation(v => v.Ingredients).UsePropertyAccessMode(PropertyAccessMode.Field);
+            // Declared so that replacing the variants of a draft deletes the old ones before it inserts the new.
+            variant.HasIndex(v => new { v.RecipeVersionId, v.VariantCode }).IsUnique();
+        });
+
+        modelBuilder.Entity<RecipeVariantIngredient>(ingredient =>
+        {
+            ingredient.Property(i => i.Scale).HasPrecision(5, 3);
+            ingredient.HasIndex(i => new { i.RecipeVariantId, i.IngredientId }).IsUnique();
+        });
+
 
         modelBuilder.Entity<RecipeStep>(step =>
         {
+            step.Property(s => s.TemperatureC).HasPrecision(5, 1);
+            step.Property(s => s.PressureBar).HasPrecision(4, 1);
             step.HasMany(s => s.Ingredients).WithOne().HasForeignKey(i => i.StepId)
                 .OnDelete(DeleteBehavior.Cascade);
             step.HasMany(s => s.Dependencies).WithOne(d => d.Step).HasForeignKey(d => d.StepId)
@@ -186,6 +272,22 @@ public sealed class BrewForgeDbContext(DbContextOptions<BrewForgeDbContext> opti
         {
             ingredient.Property(i => i.Quantity).HasPrecision(10, 3);
             ingredient.HasIndex(i => new { i.StepId, i.IngredientId }).IsUnique();
+        });
+
+        modelBuilder.Entity<RecipeVersionReview>(review =>
+        {
+            review.HasOne<RecipeVersion>().WithMany().HasForeignKey(r => r.RecipeVersionId).OnDelete(DeleteBehavior.Restrict);
+            review.HasOne<AppUser>().WithMany().HasForeignKey(r => r.ReviewerId).OnDelete(DeleteBehavior.Restrict);
+            review.HasMany(r => r.Steps).WithOne().HasForeignKey(s => s.RecipeVersionReviewId)
+                .OnDelete(DeleteBehavior.Cascade);
+            review.Navigation(r => r.Steps).UsePropertyAccessMode(PropertyAccessMode.Field);
+            review.Ignore(r => r.StepsToRevisit);
+            review.HasIndex(r => new { r.RecipeVersionId, r.ReviewedAt });
+        });
+
+        modelBuilder.Entity<RecipeStepReview>(step =>
+        {
+            step.HasIndex(s => new { s.RecipeVersionReviewId, s.StepOrder }).IsUnique();
         });
 
         modelBuilder.Entity<ValidationResult>(result =>
@@ -267,10 +369,16 @@ public sealed class BrewForgeDbContext(DbContextOptions<BrewForgeDbContext> opti
 
         modelBuilder.Entity<Enrollment>(enrollment =>
         {
+            enrollment.HasOne<TrainingRegulation>().WithMany().HasForeignKey(e => e.PolicyRegulationId).OnDelete(DeleteBehavior.Restrict);
+            enrollment.Ignore(e => e.AppliedRules);
+            enrollment.Ignore(e => e.DueExclusiveAt);
             enrollment.HasOne(e => e.User).WithMany().HasForeignKey(e => e.UserId);
             enrollment.HasMany(e => e.Modules).WithOne().HasForeignKey(m => m.EnrollmentId)
                 .OnDelete(DeleteBehavior.Cascade);
             enrollment.Navigation(e => e.Modules).UsePropertyAccessMode(PropertyAccessMode.Field);
+            enrollment.HasMany(e => e.Lessons).WithOne().HasForeignKey(l => l.EnrollmentId)
+                .OnDelete(DeleteBehavior.Cascade);
+            enrollment.Navigation(e => e.Lessons).UsePropertyAccessMode(PropertyAccessMode.Field);
             enrollment.HasMany(e => e.QuizAttempts).WithOne().HasForeignKey(a => a.EnrollmentId)
                 .OnDelete(DeleteBehavior.Cascade);
             enrollment.Navigation(e => e.QuizAttempts).UsePropertyAccessMode(PropertyAccessMode.Field);
@@ -327,8 +435,22 @@ public sealed class BrewForgeDbContext(DbContextOptions<BrewForgeDbContext> opti
         });
 
         modelBuilder.Entity<ChangeImpact>();
+        modelBuilder.Entity<ImpactRunHeader>(header =>
+        {
+            // The run header is keyed by its run id, not an identity column.
+            header.HasKey(h => h.RunId);
+            // Committing a run is a one-time flip of this header. xmin (Postgres' per-row system
+            // column that changes on every update) is the concurrency token: of two commits that
+            // both read the header uncommitted, one wins the update and the other's SaveChanges
+            // finds no matching xmin and is rejected, so a race cannot commit the same run twice.
+            header.Property<uint>("xmin").HasColumnName("xmin").HasColumnType("xid")
+                .ValueGeneratedOnAddOrUpdate().IsConcurrencyToken();
+        });
 
-        modelBuilder.Entity<Notification>();
+        modelBuilder.Entity<Notification>(notification =>
+        {
+            notification.Property(n => n.ContextJson).HasColumnType("jsonb");
+        });
         modelBuilder.Entity<PushSubscription>(subscription =>
         {
             subscription.HasIndex(s => s.Endpoint).IsUnique();
@@ -347,9 +469,49 @@ public sealed class BrewForgeDbContext(DbContextOptions<BrewForgeDbContext> opti
             sales.HasQueryFilter(s => BranchScope == null || s.BranchId == BranchScope);
         });
 
+        modelBuilder.Entity<WorkshopUsage>().Property(x => x.Quantity).HasPrecision(14, 3);
+        modelBuilder.Entity<WorkshopSession>().HasQueryFilter(x => BranchScope == null || x.BranchId == BranchScope || CallerIsTrainer && x.TrainerId == CallerUserId);
+        modelBuilder.Entity<StockLot>().Property(x => x.Quantity).HasPrecision(14, 3);
+        modelBuilder.Entity<StockEntry>().Property(x => x.Quantity).HasPrecision(14, 3);
+        modelBuilder.Entity<SalesStockBasis>().Property(x => x.PerCup).HasPrecision(14, 3);
+        modelBuilder.Entity<StockTransfer>().Property(x => x.Quantity).HasPrecision(14, 3);
+        modelBuilder.Entity<StockTransfer>().Property(x => x.Received).HasPrecision(14, 3);
+        modelBuilder.Entity<StockLot>().HasQueryFilter(x => BranchScope == null || x.BranchId == BranchScope);
+        modelBuilder.Entity<StockEntry>().HasQueryFilter(x => BranchScope == null || x.BranchId == BranchScope);
+        modelBuilder.Entity<BranchAsset>().HasQueryFilter(x => BranchScope == null || x.BranchId == BranchScope);
+        modelBuilder.Entity<ServiceHold>().HasQueryFilter(x => BranchScope == null || x.BranchId == BranchScope);
+        modelBuilder.Entity<StockTransfer>().HasQueryFilter(x => BranchScope == null || x.SourceBranchId == BranchScope || x.DestinationBranchId == BranchScope);
+        modelBuilder.Entity<StockCommand>().HasQueryFilter(x => BranchScope == null || x.BranchId == BranchScope);
+        modelBuilder.Entity<StockReceipt>(receipt =>
+        {
+            receipt.Property(r => r.Quantity).HasPrecision(14, 3);
+            // A store-level caller records and sees only the stock of its own branch.
+            receipt.HasQueryFilter(r => BranchScope == null || r.BranchId == BranchScope);
+        });
+
+        modelBuilder.Entity<StockCount>(count =>
+        {
+            count.Property(c => c.Quantity).HasPrecision(14, 3);
+            count.HasQueryFilter(c => BranchScope == null || c.BranchId == BranchScope);
+        });
+
+        modelBuilder.Entity<PosImportIdempotency>(idempotency =>
+        {
+            // One import per key per user: the primary key lets the database refuse a second,
+            // so a retried upload (concurrent or later) replays instead of importing twice.
+            idempotency.HasKey(i => new { i.UserId, i.IdempotencyKey });
+            idempotency.Property(i => i.IdempotencyKey).HasMaxLength(200);
+            idempotency.Property(i => i.PayloadHash).HasMaxLength(64);
+        });
+
         modelBuilder.Entity<ModuleProgress>(progress =>
         {
             progress.HasIndex(p => new { p.EnrollmentId, p.CourseModuleId }).IsUnique();
+        });
+
+        modelBuilder.Entity<LessonProgress>(progress =>
+        {
+            progress.HasIndex(p => new { p.EnrollmentId, p.LessonId }).IsUnique();
         });
 
         modelBuilder.Entity<Attendance>(attendance =>
@@ -375,6 +537,25 @@ public sealed class BrewForgeDbContext(DbContextOptions<BrewForgeDbContext> opti
         return result;
     }
 
+    public async Task LockCorrectiveActionAsync(long correctiveActionId, CancellationToken cancellationToken = default)
+    {
+        if (Database.CurrentTransaction is null)
+        {
+            throw new InvalidOperationException("A row lock lasts only as long as a transaction: call it inside InTransactionAsync.");
+        }
+        await Database.ExecuteSqlAsync($"SELECT 1 FROM corrective_action WHERE id = {correctiveActionId} FOR UPDATE",
+            cancellationToken);
+    }
+
+    public async Task AdvisoryLockAsync(string name, CancellationToken cancellationToken = default)
+    {
+        if (Database.CurrentTransaction is null)
+        {
+            throw new InvalidOperationException("An advisory lock here lasts only as long as a transaction: call it inside InTransactionAsync.");
+        }
+        await Database.ExecuteSqlAsync($"SELECT pg_advisory_xact_lock(hashtextextended({name}, 0))", cancellationToken);
+    }
+
     public override int SaveChanges(bool acceptAllChangesOnSuccess) =>
         SaveChangesAsync(acceptAllChangesOnSuccess).GetAwaiter().GetResult();
 
@@ -396,6 +577,12 @@ public sealed class BrewForgeDbContext(DbContextOptions<BrewForgeDbContext> opti
         try
         {
             var written = await base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
+
+            // A notification may point at a row saved in the same step (an enrolment, a certificate): its id is known now.
+            foreach (var notification in ChangeTracker.Entries<Notification>().Select(entry => entry.Entity))
+            {
+                notification.ResolveReference();
+            }
 
             var now = clock.GetUtcNow();
             foreach (var pending in _pendingAudits)
@@ -486,6 +673,19 @@ public sealed class BrewForgeDbContext(DbContextOptions<BrewForgeDbContext> opti
             || ChangeTracker.Entries<StepDependency>().Any(entry =>
                 entry.State != EntityState.Unchanged && sealedStepIds.Contains(entry.Entity.StepId));
         if (childChanged) throw ReleasedVersionIsImmutable();
+
+        // The variants of a sealed version are frozen with its steps.
+        var sealedVariantIds = ChangeTracker.Entries<RecipeVariant>()
+            .Where(entry => sealedVersionIds.Contains(entry.Entity.RecipeVersionId))
+            .Select(entry => entry.Entity.Id)
+            .ToHashSet();
+        var variantChanged =
+            ChangeTracker.Entries<RecipeVariant>().Any(entry =>
+                entry.State != EntityState.Unchanged && sealedVersionIds.Contains(entry.Entity.RecipeVersionId))
+            || ChangeTracker.Entries<RecipeVariantIngredient>().Any(entry =>
+                entry.State != EntityState.Unchanged && sealedVariantIds.Contains(entry.Entity.RecipeVariantId));
+        if (variantChanged) throw ReleasedVersionIsImmutable();
+
     }
 
     private static DomainException ReleasedVersionIsImmutable() =>

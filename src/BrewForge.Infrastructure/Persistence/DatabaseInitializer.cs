@@ -42,12 +42,26 @@ public sealed class DatabaseInitializer(BrewForgeDbContext db, DataSeeder seeder
                 foreach (var (name, sql) in pending)
                 {
                     logger.LogInformation("Applying database script {Script}", name);
-                    await ExecuteAsync(sql);
+                    // 032 predates the repeatable-script convention for this constraint.
+                    // Preserve its recorded SQL/checksum while making reapplication atomic.
+                    var executable = name == "032_training_policy_transition_exception.sql"
+                        ? "ALTER TABLE enrollment DROP CONSTRAINT IF EXISTS ck_enrollment_transition_exception_complete;\n" + sql
+                        : sql;
+                    await ExecuteAsync(executable);
+                }
+                // BE-04: every script now stands in the database (001 too, when it was there already), each as
+                // the build carries it. Recorded so GET /system/info can tell a database that lacks one.
+                foreach (var (name, sql) in scripts)
+                {
+                    await RecordAsync(name, SystemInfoReader.Checksum(sql));
                 }
             }
             finally
             {
-                await ExecuteAsync($"SELECT pg_advisory_unlock({AdvisoryLockKey})");
+                // A transport failure already releases the session lock. Do not mask the original
+                // migration/connection failure with a second "Connection is not open" while unlocking.
+                if (connection.State == ConnectionState.Open)
+                    await ExecuteAsync($"SELECT pg_advisory_unlock({AdvisoryLockKey})");
             }
         }
         finally
@@ -60,6 +74,27 @@ public sealed class DatabaseInitializer(BrewForgeDbContext db, DataSeeder seeder
             await using var command = connection.CreateCommand();
             command.CommandText = sql;
             await command.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        async Task RecordAsync(string name, string checksum)
+        {
+            await using var command = connection.CreateCommand();
+            command.CommandText = """
+                INSERT INTO schema_script_log (name, checksum) VALUES (@name, @checksum)
+                ON CONFLICT (name) DO UPDATE SET checksum = EXCLUDED.checksum, applied_at = now()
+                WHERE schema_script_log.checksum <> EXCLUDED.checksum
+                """;
+            AddParameter(command, "name", name);
+            AddParameter(command, "checksum", checksum);
+            await command.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        static void AddParameter(System.Data.Common.DbCommand command, string name, string value)
+        {
+            var parameter = command.CreateParameter();
+            parameter.ParameterName = name;
+            parameter.Value = value;
+            command.Parameters.Add(parameter);
         }
 
         async Task<bool> SchemaExistsAsync()

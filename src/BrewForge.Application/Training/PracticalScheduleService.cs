@@ -1,6 +1,7 @@
 using BrewForge.Application.Abstractions;
 using BrewForge.Application.Common;
 using BrewForge.Application.Notifications;
+using BrewForge.Domain.Notifications;
 using BrewForge.Domain.Common;
 using BrewForge.Domain.Training;
 using Microsoft.EntityFrameworkCore;
@@ -56,6 +57,7 @@ public sealed class PracticalScheduleService(IBrewForgeDbContext db, LearningSer
         CancellationToken cancellationToken)
     {
         var enrollment = await learning.FindAsync(enrollmentId, false, cancellationToken);
+        await WorkshopGate.EnsureAsync(db, enrollment, cancellationToken);
         var now = clock.GetUtcNow();
         var schedule = PracticalSchedule.Create(enrollment, currentUser.RequireUserId(), request.ScheduledAt,
             request.Location, request.Note, now);
@@ -71,7 +73,8 @@ public sealed class PracticalScheduleService(IBrewForgeDbContext db, LearningSer
         db.Audit(AuditEntities.PracticalSchedule, () => schedule.Id, AuditActions.ScheduleSession,
             new { enrollmentId, schedule.ScheduledAt, schedule.Location });
         db.Notify(enrollment.UserId, "Practical scheduled",
-            $"Your practical assessment is on {schedule.ScheduledAt:yyyy-MM-dd HH:mm} UTC at {schedule.Location}.", now);
+            $"Your practical assessment is on {schedule.ScheduledAt:yyyy-MM-dd HH:mm} UTC at {schedule.Location}.", now,
+            new { enrollmentId = enrollment.Id }, about: (NotificationReference.PracticalSchedule, () => schedule.Id));
         await db.SaveChangesAsync(cancellationToken);
         return (await ToDtosAsync([schedule], cancellationToken))[0];
     }
@@ -88,9 +91,34 @@ public sealed class PracticalScheduleService(IBrewForgeDbContext db, LearningSer
         var userId = await db.Enrollments.Where(e => e.Id == schedule.EnrollmentId).Select(e => e.UserId)
             .SingleAsync(cancellationToken);
         db.Notify(userId, "Practical rescheduled",
-            $"Your practical assessment moved to {schedule.ScheduledAt:yyyy-MM-dd HH:mm} UTC at {schedule.Location}.", now);
+            $"Your practical assessment moved to {schedule.ScheduledAt:yyyy-MM-dd HH:mm} UTC at {schedule.Location}.", now,
+            new { enrollmentId = schedule.EnrollmentId, practicalScheduleId = schedule.Id });
         await db.SaveChangesAsync(cancellationToken);
         return (await ToDtosAsync([schedule], cancellationToken))[0];
+    }
+
+    /// <summary>
+    /// Cancels the open appointments of enrolments being closed and tells their learners, so no trainer
+    /// keeps a practical for a course nobody studies any more. The appointments stay as history; the
+    /// caller saves.
+    /// </summary>
+    internal static async Task CancelOpenAsync(IBrewForgeDbContext db, IReadOnlyCollection<Enrollment> closed,
+        DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        var learners = closed.ToDictionary(e => e.Id, e => e.UserId);
+        var ids = learners.Keys.ToList();
+        var open = await db.PracticalSchedules
+            .Where(s => ids.Contains(s.EnrollmentId) && s.Status == ScheduleStatus.Scheduled)
+            .ToListAsync(cancellationToken);
+        foreach (var schedule in open)
+        {
+            schedule.Cancel();
+            db.Audit(AuditEntities.PracticalSchedule, () => schedule.Id, AuditActions.Cancel,
+                new { reason = "ENROLLMENT_CLOSED", schedule.EnrollmentId });
+            db.Notify(learners[schedule.EnrollmentId], "Practical cancelled",
+                $"Your practical assessment on {schedule.ScheduledAt:yyyy-MM-dd HH:mm} UTC is cancelled: the enrolment was closed.",
+                now, new { enrollmentId = schedule.EnrollmentId, practicalScheduleId = schedule.Id });
+        }
     }
 
     public Task<PracticalScheduleDto> CancelAsync(long id, CancellationToken cancellationToken) =>
@@ -109,9 +137,15 @@ public sealed class PracticalScheduleService(IBrewForgeDbContext db, LearningSer
         return (await ToDtosAsync([schedule], cancellationToken))[0];
     }
 
-    private async Task<PracticalSchedule> FindAsync(long id, CancellationToken cancellationToken) =>
-        await db.PracticalSchedules.SingleOrDefaultAsync(s => s.Id == id, cancellationToken)
-        ?? throw DomainException.NotFound("PracticalSchedule", id);
+    // A trainer may only reschedule, cancel or complete an appointment they hold, the same
+    // reach the listing has (TrainerId == me). An appointment held by another trainer is
+    // reported as not found so its existence is not revealed to someone who cannot touch it.
+    private async Task<PracticalSchedule> FindAsync(long id, CancellationToken cancellationToken)
+    {
+        var me = currentUser.RequireUserId();
+        return await db.PracticalSchedules.SingleOrDefaultAsync(s => s.Id == id && s.TrainerId == me, cancellationToken)
+            ?? throw DomainException.NotFound("PracticalSchedule", id);
+    }
 
     private async Task<IReadOnlyList<PracticalScheduleDto>> ToDtosAsync(IReadOnlyList<PracticalSchedule> rows,
         CancellationToken cancellationToken)

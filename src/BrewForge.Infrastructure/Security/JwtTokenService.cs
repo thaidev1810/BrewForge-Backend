@@ -57,6 +57,9 @@ public static class BrewForgeClaims
     public const string Role = "role";
     public const string BranchId = "branchId";
     public const string TokenId = "jti";
+
+    /// <summary>The account's security version at the time the access token was minted (G-11).</summary>
+    public const string SecurityVersion = "sv";
 }
 
 public sealed class JwtTokenService(IOptions<JwtOptions> options, TimeProvider clock) : ITokenService
@@ -76,6 +79,7 @@ public sealed class JwtTokenService(IOptions<JwtOptions> options, TimeProvider c
             [BrewForgeClaims.Subject] = subject,
             [BrewForgeClaims.Username] = user.Username,
             [BrewForgeClaims.Role] = user.Role.RoleName.Code(),
+            [BrewForgeClaims.SecurityVersion] = user.SecurityVersion,
         };
         // Absent for head-office roles, which the contract describes as null.
         if (user.BranchId is { } branchId) accessClaims[BrewForgeClaims.BranchId] = branchId;
@@ -85,6 +89,7 @@ public sealed class JwtTokenService(IOptions<JwtOptions> options, TimeProvider c
         {
             [BrewForgeClaims.Subject] = subject,
             [BrewForgeClaims.TokenId] = refreshTokenId.ToString(CultureInfo.InvariantCulture),
+            [BrewForgeClaims.SecurityVersion] = user.SecurityVersion,
         };
 
         return new IssuedTokens(
@@ -115,7 +120,10 @@ public sealed class JwtTokenService(IOptions<JwtOptions> options, TimeProvider c
                && long.TryParse(sub?.ToString(), NumberStyles.None, CultureInfo.InvariantCulture, out var userId)
                && result.Claims.TryGetValue(BrewForgeClaims.TokenId, out var jti)
                && long.TryParse(jti?.ToString(), NumberStyles.None, CultureInfo.InvariantCulture, out var tokenId)
-            ? new RefreshTokenClaims(userId, tokenId)
+               // A token minted before the security version existed carries none: it is not trusted.
+               && result.Claims.TryGetValue(BrewForgeClaims.SecurityVersion, out var sv)
+               && int.TryParse(sv?.ToString(), NumberStyles.None, CultureInfo.InvariantCulture, out var securityVersion)
+            ? new RefreshTokenClaims(userId, tokenId, securityVersion)
             : null;
     }
 

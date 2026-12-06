@@ -2,6 +2,7 @@ using System.Text.Json;
 using BrewForge.Application.Abstractions;
 using BrewForge.Application.Common;
 using BrewForge.Domain.Common;
+using BrewForge.Domain.Identity;
 using BrewForge.Domain.Launch;
 using BrewForge.Domain.MasterData;
 using BrewForge.Domain.Sales;
@@ -19,7 +20,7 @@ public sealed record PilotCriterionRequest(CriterionType? Type, decimal? CupsPer
 /// The version is chosen when the pilot is created and does not change.
 /// </summary>
 public sealed record PilotRequest(long? RecipeVersionId, string? Name, DateOnly? StartDate, DateOnly? EndDate,
-    int? MinCertifiedStaff, IReadOnlyList<long>? BranchIds, IReadOnlyList<PilotCriterionRequest>? Criteria);
+    int? MinCertifiedStaff, IReadOnlyList<long>? BranchIds, IReadOnlyList<PilotCriterionRequest>? Criteria, bool? DemoTenMinutes = null);
 
 public sealed record DecisionRequest(LaunchDecisionType? Decision, string? Note);
 
@@ -35,7 +36,7 @@ public sealed record LaunchDecisionDto(LaunchDecisionType Decision, long Decided
 public sealed record PilotDto(long Id, long RecipeVersionId, long RecipeId, string RecipeCode, string RecipeName,
     int VersionNo, string Name, DateOnly StartDate, DateOnly EndDate, int MinCertifiedStaff, PilotState State,
     long CreatedBy, IReadOnlyList<PilotCriterion> Criteria, IReadOnlyList<PilotBranchDto> Branches,
-    LaunchDecisionDto? Decision);
+    LaunchDecisionDto? Decision, bool IsDemo, DateTimeOffset? DemoStartedAt, DateTimeOffset? DemoEndsAt, DateTimeOffset ServerNow);
 
 /// <summary>One pilot branch against the gate: certified staff counted now, against the threshold.</summary>
 public sealed record BranchReadinessDto(long BranchId, string? BranchCode, PilotBranchState ReadinessState,
@@ -47,7 +48,7 @@ public sealed record PilotReadinessDto(long PilotId, PilotState State, long Reci
 
 /// <summary>UC-21, UC-24 and UC-25: pilots, the launch gate, the evaluation and the rollout decision.</summary>
 public sealed class PilotService(IBrewForgeDbContext db, LaunchReadinessService readiness, LaunchHistory history,
-    ICurrentUser currentUser, TimeProvider clock)
+    ICurrentUser currentUser, TimeProvider clock, PilotDemoPolicy demo)
 {
     private static readonly SortMap<PilotProgram> Sorting = new SortMap<PilotProgram>("startDate,desc", p => p.Id)
         .Add("id", p => p.Id)
@@ -99,6 +100,8 @@ public sealed class PilotService(IBrewForgeDbContext db, LaunchReadinessService 
         var pilot = PilotProgram.Create(recipe, version, pilotsOfVersion, request.Name, request.StartDate!.Value,
             request.EndDate!.Value, criteria, request.MinCertifiedStaff ?? LaunchReadinessService.DefaultMinCertifiedStaff,
             request.BranchIds!.ToList(), currentUser.RequireUserId());
+        CheckDemo(request.DemoTenMinutes == true, criteria);
+        pilot.ConfigureDemo(request.DemoTenMinutes == true);
 
         db.PilotPrograms.Add(pilot);
         db.Audit(AuditEntities.PilotProgram, () => pilot.Id, AuditActions.Create, Summary(pilot));
@@ -107,7 +110,13 @@ public sealed class PilotService(IBrewForgeDbContext db, LaunchReadinessService 
     }
 
     /// <summary>409 BR-26 once the pilot is RUNNING: what it is measured against is fixed.</summary>
-    public async Task<PilotDto> UpdateAsync(long id, PilotRequest request, CancellationToken cancellationToken)
+    public Task<PilotDto> UpdateAsync(long id, PilotRequest request, CancellationToken cancellationToken) => db.InTransactionAsync(async () =>
+    {
+        await db.AdvisoryLockAsync($"pilot-operation:{id}", cancellationToken);
+        return await UpdateLockedAsync(id, request, cancellationToken);
+    }, cancellationToken);
+
+    private async Task<PilotDto> UpdateLockedAsync(long id, PilotRequest request, CancellationToken cancellationToken)
     {
         var pilot = await FindAsync(id, cancellationToken);
         // The state is judged first: a pilot that has started is not open to change, whatever the body says.
@@ -122,6 +131,8 @@ public sealed class PilotService(IBrewForgeDbContext db, LaunchReadinessService 
         var criteria = await CriteriaAsync(request, cancellationToken);
         await EnsureBranchesAsync(request.BranchIds!, cancellationToken);
         var recipeId = await RecipeIdOfAsync(pilot, cancellationToken);
+        CheckDemo(request.DemoTenMinutes ?? pilot.IsDemo, criteria);
+        pilot.ConfigureDemo(request.DemoTenMinutes ?? pilot.IsDemo);
 
         pilot.Update(recipeId, request.Name, request.StartDate!.Value, request.EndDate!.Value, criteria,
             request.MinCertifiedStaff ?? pilot.MinCertifiedStaff, request.BranchIds!.ToList());
@@ -135,12 +146,28 @@ public sealed class PilotService(IBrewForgeDbContext db, LaunchReadinessService 
     /// pilot branch that does not sell it: PREPARING until enough staff are
     /// certified, READY at once where they already are.
     /// </summary>
-    public async Task<PilotDto> StartAsync(long id, CancellationToken cancellationToken)
+    public Task<PilotDto> StartAsync(long id, CancellationToken cancellationToken) => db.InTransactionAsync(async () =>
+    {
+        await db.AdvisoryLockAsync($"pilot-operation:{id}", cancellationToken);
+        return await StartLockedAsync(id, cancellationToken);
+    }, cancellationToken);
+
+    private async Task<PilotDto> StartLockedAsync(long id, CancellationToken cancellationToken)
     {
         var pilot = await FindAsync(id, cancellationToken);
-        pilot.Start(Today);
-
         var recipeId = await RecipeIdOfAsync(pilot, cancellationToken);
+        if (pilot.IsDemo)
+        {
+            CheckDemo(true, pilot.Criteria());
+            var now = clock.GetUtcNow();
+            if (TradingCalendar.DateOf(now.AddMinutes(10)) != TradingCalendar.DateOf(now))
+                throw DomainException.RuleViolation("DEMO_DAY_BOUNDARY", "Start the demo after the business day changes; this demo evaluates one dedicated business day.");
+            var branches = pilot.Branches.Select(b => b.BranchId).ToList();
+            if (await db.SalesRecords.AnyAsync(s => branches.Contains(s.BranchId) && s.RecipeId == recipeId && s.TradingDate == Today && s.CupsSold != 0, cancellationToken))
+                throw DomainException.RuleViolation("DEMO_BASELINE", "Use a dedicated recipe/branch/day with zero sales before starting the demo.");
+            pilot.StartDemo(now);
+        }
+        else pilot.Start(Today);
         foreach (var branch in pilot.Branches)
         {
             await readiness.PlanAsync(branch.BranchId, recipeId, pilot.RecipeVersionId, pilot.MinCertifiedStaff,
@@ -196,6 +223,15 @@ public sealed class PilotService(IBrewForgeDbContext db, LaunchReadinessService 
     /// </summary>
     public async Task<PilotDto> GoLiveAsync(long id, long branchId, CancellationToken cancellationToken)
     {
+        // F-16: the branch manager opens the sale at their own branch; the R&D manager may open it anywhere.
+        if (currentUser.Role == RoleName.BranchManager && currentUser.BranchId != branchId)
+        {
+            if (!await db.Branches.IgnoreQueryFilters().AnyAsync(b => b.Id == branchId, cancellationToken))
+            {
+                throw DomainException.NotFound("Branch", branchId);
+            }
+            throw DomainException.Forbidden(message: "A branch manager opens the sale at their own branch only.");
+        }
         var pilot = await FindAsync(id, cancellationToken);
         var recipeId = await RecipeIdOfAsync(pilot, cancellationToken);
         var rolledOut = pilot is { State: PilotState.Ended, Decision.Decision: LaunchDecisionType.Rollout };
@@ -206,17 +242,25 @@ public sealed class PilotService(IBrewForgeDbContext db, LaunchReadinessService 
                      ?? throw DomainException.NotFound("Launch status of branch", branchId);
         var certified = await readiness.CertifiedCountAsync(branchId, pilot.RecipeVersionId, cancellationToken);
         var now = clock.GetUtcNow();
+        // BR-45: a branch that has a manager opens only after the manager confirmed it is ready.
+        var confirmationRequired = (await LaunchNotices.BranchManagersOfAsync(db, branchId, cancellationToken)).Count > 0;
 
         var previousVersion = rolledOut
-            ? launch.OpenForSale(pilot.RecipeVersionId, pilot.MinCertifiedStaff, certified, now)
-            : pilot.GoLive(branchId, launch, certified, now);
+            ? launch.OpenForSale(pilot.RecipeVersionId, pilot.MinCertifiedStaff, certified, now, confirmationRequired)
+            : pilot.GoLive(branchId, launch, certified, now, confirmationRequired);
 
         if (previousVersion is not null) history.RecordVersionMove(launch, previousVersion);
         db.Audit(AuditEntities.BranchLaunchStatus, () => launch.Id, AuditActions.GoLive, new
         {
             pilotId = pilot.Id, branchId, recipeId, recipeVersionId = pilot.RecipeVersionId, certifiedCount = certified,
-            pilot.MinCertifiedStaff,
+            pilot.MinCertifiedStaff, launch.BranchConfirmedBy, openedBy = currentUser.UserId,
         });
+        var drink = await LaunchNotices.DrinkAsync(db, recipeId, pilot.RecipeVersionId, cancellationToken);
+        LaunchNotices.Tell(db, await LaunchNotices.BranchManagersOfAsync(db, branchId, cancellationToken),
+            "Drink on sale",
+            $"'{drink}' is on sale at your branch from {TradingCalendar.DateOf(now):yyyy-MM-dd}. "
+            + "Enter the cups sold every day: the pilot is judged on them.",
+            now, new { pilotId = pilot.Id, branchId, recipeId, recipeVersionId = pilot.RecipeVersionId });
         await db.SaveChangesAsync(cancellationToken);
         return (await ToDtosAsync([pilot], cancellationToken))[0];
     }
@@ -232,7 +276,13 @@ public sealed class PilotService(IBrewForgeDbContext db, LaunchReadinessService 
     /// gate; DISCONTINUE withdraws it from the pilot branches; REVISE changes
     /// nothing at the branches and sends the recipe back for a new version.
     /// </summary>
-    public async Task<PilotDto> DecideAsync(long id, DecisionRequest request, CancellationToken cancellationToken)
+    public Task<PilotDto> DecideAsync(long id, DecisionRequest request, CancellationToken cancellationToken) => db.InTransactionAsync(async () =>
+    {
+        await db.AdvisoryLockAsync($"pilot-operation:{id}", cancellationToken);
+        return await DecideLockedAsync(id, request, cancellationToken);
+    }, cancellationToken);
+
+    private async Task<PilotDto> DecideLockedAsync(long id, DecisionRequest request, CancellationToken cancellationToken)
     {
         new FieldErrors().Check(request.Decision is not null, "decision", "is required: ROLLOUT, REVISE or DISCONTINUE")
             .MaxLength("note", request.Note, 500).ThrowIfAny();
@@ -255,14 +305,34 @@ public sealed class PilotService(IBrewForgeDbContext db, LaunchReadinessService 
         }
         else if (decision.Decision == LaunchDecisionType.Discontinue)
         {
+            // F-18: a SUSPENDED branch is withdrawn too.
             var live = await db.BranchLaunchStatuses
-                .Where(l => l.RecipeId == recipeId && pilotBranchIds.Contains(l.BranchId) && l.Status == LaunchStatus.Live
+                .Where(l => l.RecipeId == recipeId && pilotBranchIds.Contains(l.BranchId)
+                            && (l.Status == LaunchStatus.Live || l.Status == LaunchStatus.Suspended)
                             && l.RecipeVersionId == pilot.RecipeVersionId)
                 .ToListAsync(cancellationToken);
             foreach (var launch in live)
             {
                 launch.Withdraw();
                 history.RecordWithdrawal(launch);
+                await LaunchNotices.AnnounceWithdrawalAsync(db, launch, clock.GetUtcNow(), cancellationToken);
+            }
+            await db.SaveChangesAsync(cancellationToken);
+
+            // F-18: when no branch sells the drink any more, its products leave the catalogue.
+            var stillOnMenu = await db.BranchLaunchStatuses.IgnoreQueryFilters()
+                .AnyAsync(l => l.RecipeId == recipeId
+                               && (l.Status == LaunchStatus.Live || l.Status == LaunchStatus.Suspended), cancellationToken);
+            if (!stillOnMenu)
+            {
+                var products = await db.Products.Where(p => p.RecipeId == recipeId && p.Status == CatalogStatus.Active)
+                    .ToListAsync(cancellationToken);
+                foreach (var product in products)
+                {
+                    product.Deactivate();
+                    db.Audit(AuditEntities.Product, () => product.Id, AuditActions.Deactivate,
+                        new { product.ProductCode, recipeId, pilotId = pilot.Id, reason = "DISCONTINUE" });
+                }
             }
         }
 
@@ -282,17 +352,85 @@ public sealed class PilotService(IBrewForgeDbContext db, LaunchReadinessService 
     /// looks at pilots after that day, which is before anything can depend on
     /// it, so nothing waits for the scheduler's next run.
     /// </summary>
-    public async Task EndDueAsync(CancellationToken cancellationToken)
+    public Task EndDueAsync(CancellationToken cancellationToken) => db.InTransactionAsync(async () =>
+    {
+        await db.AdvisoryLockAsync("pilot-end-due", cancellationToken);
+        await EndDueLockedAsync(cancellationToken);
+        return true;
+    }, cancellationToken);
+
+    private async Task EndDueLockedAsync(CancellationToken cancellationToken)
     {
         var today = Today;
+        var now = clock.GetUtcNow();
         var due = await db.PilotPrograms.IgnoreQueryFilters()
-            .Where(p => p.State == PilotState.Running && p.EndDate < today).ToListAsync(cancellationToken);
-        foreach (var pilot in due.Where(pilot => pilot.EndIfDue(today)))
+            .Where(p => p.State == PilotState.Running && (p.IsDemo ? p.DemoEndsAt <= now : p.EndDate < today)).ToListAsync(cancellationToken);
+        if (due.Count == 0) return;
+
+        // The R&D managers decide what follows a pilot, so they are told it is their turn.
+        var managers = await LaunchNotices.HoldersOfAsync(db, RoleName.RdManager, cancellationToken);
+        foreach (var pilot in due.Where(pilot => pilot.EndIfDue(now)))
         {
             db.Audit(AuditEntities.PilotProgram, () => pilot.Id, AuditActions.End,
-                new { pilot.EndDate, trigger = "end_date passed" });
+                new { pilot.EndDate, pilot.DemoEndsAt, pilot.IsDemo, trigger = "server deadline passed" });
+            LaunchNotices.Tell(db, managers, "Pilot ended",
+                $"The pilot '{pilot.Name}' ended. Review its evaluation and record a decision.",
+                clock.GetUtcNow(), new { pilotId = pilot.Id });
         }
-        if (due.Count > 0) await db.SaveChangesAsync(cancellationToken);
+        await db.SaveChangesAsync(cancellationToken);
+    }
+
+    /// <summary>
+    /// Reminds the branch managers of a running pilot's live branches of the trading days, up to
+    /// yesterday, that have no cups sold entered: a branch with a missing day is left out of the
+    /// evaluation. Once per branch and trading day, listing every day still missing.
+    /// </summary>
+    public async Task RemindMissingSalesAsync(CancellationToken cancellationToken)
+    {
+        var now = clock.GetUtcNow();
+        var today = Today;
+        var startOfToday = new DateTimeOffset(today.ToDateTime(TimeOnly.MinValue), TradingCalendar.Offset).ToUniversalTime();
+        var pilots = await db.PilotPrograms.IgnoreQueryFilters().Include(p => p.Branches)
+            .Where(p => p.State == PilotState.Running).ToListAsync(cancellationToken);
+
+        foreach (var pilot in pilots)
+        {
+            var recipeId = await RecipeIdOfAsync(pilot, cancellationToken);
+            foreach (var branch in pilot.Branches.Where(b => b.WentLiveAt is not null))
+            {
+                var launch = await db.BranchLaunchStatuses.IgnoreQueryFilters().SingleOrDefaultAsync(
+                    l => l.BranchId == branch.BranchId && l.RecipeId == recipeId, cancellationToken);
+                if (launch is not { IsLive: true }) continue;
+
+                var from = TradingCalendar.DateOf(branch.WentLiveAt!.Value);
+                if (from < pilot.StartDate) from = pilot.StartDate;
+                var to = today.AddDays(-1) < pilot.EndDate ? today.AddDays(-1) : pilot.EndDate;
+                if (from > to) continue;
+
+                var entered = await db.SalesRecords.IgnoreQueryFilters()
+                    .Where(s => s.BranchId == branch.BranchId && s.RecipeId == recipeId
+                                && s.TradingDate >= from && s.TradingDate <= to)
+                    .Select(s => s.TradingDate).ToListAsync(cancellationToken);
+                var missing = Enumerable.Range(0, to.DayNumber - from.DayNumber + 1)
+                    .Select(from.AddDays).Where(day => !entered.Contains(day)).ToList();
+                if (missing.Count == 0) continue;
+
+                var remindedToday = await db.AuditLogs.AnyAsync(a =>
+                    a.EntityType == AuditEntities.BranchLaunchStatus && a.EntityId == launch.Id
+                    && a.Action == AuditActions.RemindSales && a.CreatedAt >= startOfToday, cancellationToken);
+                if (remindedToday) continue;
+
+                var drink = await LaunchNotices.DrinkAsync(db, recipeId, pilot.RecipeVersionId, cancellationToken);
+                db.Audit(AuditEntities.BranchLaunchStatus, () => launch.Id, AuditActions.RemindSales,
+                    new { pilotId = pilot.Id, branchId = branch.BranchId, missing });
+                LaunchNotices.Tell(db, await LaunchNotices.BranchManagersOfAsync(db, branch.BranchId, cancellationToken),
+                    "Sales missing",
+                    $"'{drink}' has no cups sold entered for {string.Join(", ", missing.Select(d => d.ToString("yyyy-MM-dd")))}. "
+                    + $"The pilot '{pilot.Name}' cannot score a branch with missing days.",
+                    now, new { pilotId = pilot.Id, branchId = branch.BranchId, recipeId });
+            }
+        }
+        await db.SaveChangesAsync(cancellationToken);
     }
 
     private async Task<PilotEvaluation> EvaluateAsync(PilotProgram pilot, CancellationToken cancellationToken)
@@ -312,6 +450,14 @@ public sealed class PilotService(IBrewForgeDbContext db, LaunchReadinessService 
                 .Select(s => new DailyCups(s.BranchId, s.TradingDate, s.CupsSold)).ToListAsync(cancellationToken);
 
         return PilotEvaluator.Evaluate(pilot, Today, sales, control);
+    }
+
+    private void CheckDemo(bool enabled, PilotCriteria criteria)
+    {
+        if (!enabled) return;
+        if (!demo.Enabled) throw DomainException.RuleViolation("DEMO_DISABLED", "Ten-minute pilot demos are disabled on this server.");
+        if (criteria.Criteria.Any(c => c.Type != CriterionType.Absolute))
+            throw DomainException.Validation("Demo uses ABSOLUTE daily totals on a dedicated recipe/branch/day; relative/retention cannot measure a ten-minute window from daily sales.");
     }
 
     private async Task<PilotProgram> FindAsync(long id, CancellationToken cancellationToken)
@@ -363,7 +509,7 @@ public sealed class PilotService(IBrewForgeDbContext db, LaunchReadinessService 
 
     private static object Summary(PilotProgram pilot) => new
     {
-        pilot.RecipeVersionId, pilot.Name, pilot.StartDate, pilot.EndDate, pilot.MinCertifiedStaff,
+        pilot.RecipeVersionId, pilot.Name, pilot.StartDate, pilot.EndDate, pilot.MinCertifiedStaff, pilot.IsDemo, pilot.DemoStartedAt, pilot.DemoEndsAt,
         state = pilot.State.Code(), branches = pilot.Branches.Select(b => b.BranchId),
         criteria = pilot.Criteria().Criteria,
     };
@@ -397,7 +543,7 @@ public sealed class PilotService(IBrewForgeDbContext db, LaunchReadinessService 
                     pilot.Decision is { } decision
                         ? new LaunchDecisionDto(decision.Decision, decision.DecidedBy, decision.DecidedAt,
                             JsonSerializer.Deserialize<JsonElement>(decision.EvaluatedJson))
-                        : null);
+                        : null, pilot.IsDemo, pilot.DemoStartedAt, pilot.DemoEndsAt, clock.GetUtcNow());
             }),
         ];
     }

@@ -39,9 +39,31 @@ public sealed class LearningService(IBrewForgeDbContext db, CourseService course
             .. CourseRenderer.RenderModules(course, source).Select(module =>
             {
                 var done = progress.GetValueOrDefault(module.Id);
-                return new EnrollmentModuleDto(module, done?.IsComplete ?? false, done?.CompletedAt);
+                var read = module.Lessons.Where(l => enrollment.HasRead(module.Id, l.Id)).Select(l => l.Id).ToList();
+                return new EnrollmentModuleDto(module, done?.IsComplete ?? false, done?.CompletedAt,
+                    read.Count, module.Lessons.Count, read);
             }),
         ];
+    }
+
+    /// <summary>
+    /// UC-14, lesson by lesson: the learner marks a lesson read. The last
+    /// unread lesson of a module completes the module, and the eligibility
+    /// checker runs as it does when a module is completed (BR-32).
+    /// </summary>
+    public async Task<LessonCompletionDto> CompleteLessonAsync(long id, long lessonId, CancellationToken cancellationToken)
+    {
+        var enrollment = await FindAsync(id, ownerOnly: true, cancellationToken);
+        var course = await courses.FindAsync(enrollment.CourseId, cancellationToken);
+
+        var moduleCompleted = enrollment.CompleteLesson(course, lessonId, clock.GetUtcNow());
+        var result = await evaluator.EvaluateAsync(enrollment, course.CourseType, cancellationToken);
+        var moduleId = course.Modules.Single(m => m.Lessons.Any(l => l.Id == lessonId)).Id;
+
+        db.Audit(AuditEntities.Enrollment, () => enrollment.Id, AuditActions.CompleteLesson,
+            new { lessonId, moduleId, moduleCompleted, enrollment.ProgressPercent, state = enrollment.State.Code(), result.Eligible });
+        await db.SaveChangesAsync(cancellationToken);
+        return new LessonCompletionDto((await ToDtosAsync([enrollment], cancellationToken))[0], moduleId, moduleCompleted);
     }
 
     /// <summary>
@@ -84,6 +106,7 @@ public sealed class LearningService(IBrewForgeDbContext db, CourseService course
         var enrollment = await FindAsync(id, ownerOnly: false, cancellationToken);
         enrollment.Close();
         db.Audit(AuditEntities.Enrollment, () => enrollment.Id, AuditActions.Close);
+        await PracticalScheduleService.CancelOpenAsync(db, [enrollment], clock.GetUtcNow(), cancellationToken);
         await db.SaveChangesAsync(cancellationToken);
         return (await ToDtosAsync([enrollment], cancellationToken))[0];
     }
@@ -94,13 +117,21 @@ public sealed class LearningService(IBrewForgeDbContext db, CourseService course
         var enrollment = await FindAsync(id, ownerOnly: false, cancellationToken);
         var now = clock.GetUtcNow();
         var rules = await evaluator.RulesAsync(await CourseTypeAsync(enrollment.CourseId, cancellationToken),
-            DateOnly.FromDateTime(now.UtcDateTime), cancellationToken);
+            TrainingCalendar.DateOf(now), cancellationToken);
 
+        var previousCycle = new { enrollment.EnrolledAt, enrollment.DueDate, policy = TrainingPolicyDto.From(enrollment) };
         enrollment.ResetForRetake(rules, now);
+        // A reset begins a fresh cycle: the open appointments of the old one are cancelled so they do not
+        // carry over into the new cycle's stage, while their history is kept.
+        var openSchedules = await db.PracticalSchedules
+            .Where(s => s.EnrollmentId == id && s.Status == ScheduleStatus.Scheduled).ToListAsync(cancellationToken);
+        foreach (var schedule in openSchedules) schedule.Cancel();
+
         db.Audit(AuditEntities.Enrollment, () => enrollment.Id, AuditActions.Reset,
-            new { enrollment.DueDate, regulationId = rules.RegulationId });
+            new { enrollment.DueDate, regulationId = rules.RegulationId, previousCycle, policy = TrainingPolicyDto.From(enrollment) });
         db.Notify(enrollment.UserId, "Course reset",
-            "Your enrolment was reset. Start the course again from the first module.", clock.GetUtcNow());
+            "Your enrolment was reset. Start the course again from the first module.", clock.GetUtcNow(),
+            new { enrollmentId = enrollment.Id, courseId = enrollment.CourseId });
         await db.SaveChangesAsync(cancellationToken);
         return (await ToDtosAsync([enrollment], cancellationToken))[0];
     }
@@ -115,7 +146,7 @@ public sealed class LearningService(IBrewForgeDbContext db, CourseService course
     internal async Task<Enrollment> FindAsync(long id, bool ownerOnly, CancellationToken cancellationToken)
     {
         var enrollment = await db.Enrollments
-                             .Include(e => e.Modules).Include(e => e.QuizAttempts)
+                             .Include(e => e.Modules).Include(e => e.Lessons).Include(e => e.QuizAttempts)
                              .Include(e => e.PracticalEvaluations).Include(e => e.PracticalVideos)
                              .SingleOrDefaultAsync(e => e.Id == id, cancellationToken)
                          ?? throw DomainException.NotFound("Enrolment", id);
@@ -138,7 +169,7 @@ public sealed class LearningService(IBrewForgeDbContext db, CourseService course
         var facts = await db.Courses.AsNoTracking().Where(c => courseIds.Contains(c.Id))
             .Select(c => new { c.Id, c.Title, c.CourseType, c.RecipeVersionId })
             .ToDictionaryAsync(c => c.Id, cancellationToken);
-        var today = DateOnly.FromDateTime(clock.GetUtcNow().UtcDateTime);
+        var now = clock.GetUtcNow();
 
         return
         [
@@ -148,7 +179,7 @@ public sealed class LearningService(IBrewForgeDbContext db, CourseService course
                 var open = e.State is EnrollmentState.Assigned or EnrollmentState.InProgress or EnrollmentState.Eligible;
                 return new EnrollmentDto(e.Id, e.CourseId, course.Title, course.CourseType, course.RecipeVersionId,
                     e.TrainingClassId, e.UserId, e.DueDate, e.ProgressPercent, e.State, e.EnrolledAt, e.CompletedAt,
-                    Overdue: open && e.DueDate is { } due && due < today);
+                    Overdue: open && e.IsOverdueAt(now), Policy: TrainingPolicyDto.From(e));
             }),
         ];
     }

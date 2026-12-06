@@ -1,5 +1,7 @@
 using BrewForge.Application.Abstractions;
 using BrewForge.Application.Common;
+using BrewForge.Application.Launch;
+using BrewForge.Application.Training;
 using BrewForge.Domain.Common;
 using BrewForge.Domain.Identity;
 using Microsoft.EntityFrameworkCore;
@@ -14,6 +16,12 @@ public sealed record UserDto(long Id, string Username, string Email, string Full
             user.Status, user.CreatedAt);
 }
 
+/// <summary>
+/// The minimum a non-administrator needs to pick a person from a list: no e-mail, no audit fields,
+/// no password hash. The caller only ever sees the users their branch scope allows.
+/// </summary>
+public sealed record UserLookupDto(long Id, string Username, string FullName, RoleName Role, long? BranchId,
+    string? BranchName, bool Active);
 public sealed record UserDirectoryItemDto(long Id, string Username, string FullName, RoleName Role, long? BranchId);
 
 public sealed record CreateUserRequest(string? Username, string? Email, string? Password, string? FullName,
@@ -27,8 +35,8 @@ public sealed record UpdateUserRequest(string? Username, string? Email, string? 
     RoleName? Role, long? BranchId, UserStatus? Status);
 
 /// <summary>UC-01: user and role management (SCR-03).</summary>
-public sealed class UserService(IBrewForgeDbContext db, IPasswordHasher hasher, ICurrentUser currentUser,
-    TimeProvider clock)
+public sealed class UserService(IBrewForgeDbContext db, IPasswordHasher hasher, LearningPathService learningPath,
+    ICurrentUser currentUser, LaunchReadinessService readiness, TimeProvider clock)
 {
     public const int MinPasswordLength = 8;
     public const int MaxPasswordLength = 128;
@@ -65,6 +73,55 @@ public sealed class UserService(IBrewForgeDbContext db, IPasswordHasher hasher, 
     public async Task<UserDto> GetAsync(long id, CancellationToken cancellationToken) =>
         UserDto.From(await FindAsync(id, tracking: false, cancellationToken));
 
+    /// <summary>
+    /// A directory lookup for choosing people (assignment, retraining, a session's trainer). Returns the
+    /// minimum fields, active users only unless asked otherwise, and never more than the caller's branch
+    /// scope allows: a branch-level caller sees only their own branch through the persistence filter.
+    /// </summary>
+    public async Task<PagedResult<UserLookupDto>> LookupAsync(PageQuery paging, string? keyword, string? role,
+        long? branchId, bool includeInactive, IReadOnlyList<long>? ids, CancellationToken cancellationToken)
+    {
+        // db.Users is confined to the caller's branch by the persistence filter, so neither resolving IDs
+        // nor includeInactive can ever widen the scope past the branch.
+        var query = db.Users.AsNoTracking().Include(u => u.Role).AsQueryable();
+
+        List<AppUser> users;
+        int pageNo, pageSize, total;
+        if (ids is { Count: > 0 })
+        {
+            // Resolving stored IDs to labels: return exactly those the caller may see, INCLUDING inactive
+            // ones so a historical reference keeps its name. The UI shows them but does not let an inactive
+            // person be picked into a new action.
+            users = await query.Where(u => ids.Contains(u.Id)).OrderBy(u => u.FullName).ThenBy(u => u.Id)
+                .ToListAsync(cancellationToken);
+            (pageNo, pageSize, total) = (1, users.Count, users.Count);
+        }
+        else
+        {
+            var roleFilter = PagingExtensions.ParseFilter<RoleName>(role, "role");
+            if (!includeInactive) query = query.Where(u => u.Status == UserStatus.Active);
+            if (roleFilter is not null) query = query.Where(u => u.Role.RoleName == roleFilter);
+            if (branchId is not null) query = query.Where(u => u.BranchId == branchId);
+            if (!string.IsNullOrWhiteSpace(keyword))
+            {
+                var term = keyword.Trim().ToLower();
+                query = query.Where(u => u.Username.ToLower().Contains(term) || u.FullName.ToLower().Contains(term));
+            }
+
+            var page = await query.ToPagedAsync(paging, Sorting, u => u, cancellationToken);
+            users = [.. page.Items];
+            (pageNo, pageSize, total) = (page.Page, page.Size, page.Total);
+        }
+
+        var branchIds = users.Where(u => u.BranchId is not null).Select(u => u.BranchId!.Value).Distinct().ToList();
+        var branchNames = await db.Branches.IgnoreQueryFilters().AsNoTracking().Where(b => branchIds.Contains(b.Id))
+            .ToDictionaryAsync(b => b.Id, b => b.Name, cancellationToken);
+
+        var items = users.Select(u => new UserLookupDto(u.Id, u.Username, u.FullName, u.Role.RoleName, u.BranchId,
+            u.BranchId is { } b ? branchNames.GetValueOrDefault(b) : null, u.Status == UserStatus.Active)).ToList();
+        return new PagedResult<UserLookupDto>(items, pageNo, pageSize, total);
+    }
+
     /// <summary>Active users for assignment, session trainer and branch audit pickers. Branch-scoped for store managers.</summary>
     public async Task<IReadOnlyList<UserDirectoryItemDto>> DirectoryAsync(string? role, long? branchId,
         CancellationToken cancellationToken)
@@ -93,15 +150,24 @@ public sealed class UserService(IBrewForgeDbContext db, IPasswordHasher hasher, 
         var user = AppUser.Create(request.Username!, request.Email!, hasher.Hash(request.Password!),
             request.FullName!, role, request.BranchId, clock.GetUtcNow());
 
-        db.Users.Add(user);
-        db.Audit(AuditEntities.User, () => user.Id, AuditActions.Create, Snapshot(user));
-        await db.SaveChangesAsync(cancellationToken);
-        return UserDto.From(user);
+        return await db.InTransactionAsync(async () =>
+        {
+            db.Users.Add(user);
+            db.Audit(AuditEntities.User, () => user.Id, AuditActions.Create, Snapshot(user));
+            await db.SaveChangesAsync(cancellationToken);
+
+            // A new member of staff starts on what the regulation makes mandatory for their role.
+            await learningPath.AssignOpenStagesAsync(user.Id, cancellationToken);
+            await db.SaveChangesAsync(cancellationToken);
+            return UserDto.From(user);
+        }, cancellationToken);
     }
+
 
     public async Task<UserDto> UpdateAsync(long id, UpdateUserRequest request, CancellationToken cancellationToken)
     {
         var user = await FindAsync(id, tracking: true, cancellationToken);
+        var previousBranchId = user.BranchId;
 
         new FieldErrors()
             .Check(request.Username is null || request.Username.Trim() == user.Username, "username",
@@ -124,6 +190,13 @@ public sealed class UserService(IBrewForgeDbContext db, IPasswordHasher hasher, 
         db.Audit(AuditEntities.User, () => user.Id, AuditActions.Update,
             new { user = Snapshot(user), passwordReset = request.Password is not null });
         await db.SaveChangesAsync(cancellationToken);
+
+        // Coverage counts a branch's active certified staff, so it changes when a certified user
+        // moves branch or is deactivated or reactivated. Recompute the branches left and joined.
+        if (previousBranchId != user.BranchId || request.Status is not null)
+        {
+            await RecomputeCoverageForBranchesAsync(user.Id, cancellationToken, previousBranchId, user.BranchId);
+        }
         return UserDto.From(user);
     }
 
@@ -136,7 +209,23 @@ public sealed class UserService(IBrewForgeDbContext db, IPasswordHasher hasher, 
         user.Deactivate();
         db.Audit(AuditEntities.User, () => user.Id, AuditActions.Deactivate);
         await db.SaveChangesAsync(cancellationToken);
+
+        // The branch no longer has this certified head; its coverage must be recounted.
+        await RecomputeCoverageForBranchesAsync(user.Id, cancellationToken, user.BranchId);
         return UserDto.From(user);
+    }
+
+    /// <summary>Recomputes each distinct branch's coverage for the recipes this user is certified on.</summary>
+    private async Task RecomputeCoverageForBranchesAsync(long userId, CancellationToken cancellationToken,
+        params long?[] branches)
+    {
+        var distinct = branches.Where(b => b is not null).Select(b => b!.Value).Distinct().ToList();
+        if (distinct.Count == 0) return;
+        foreach (var branch in distinct)
+        {
+            await readiness.RecomputeForUserBranchAsync(userId, branch, cancellationToken);
+        }
+        await db.SaveChangesAsync(cancellationToken);
     }
 
     private static bool IsAcceptablePassword(string? password) =>

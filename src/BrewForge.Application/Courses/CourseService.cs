@@ -1,16 +1,23 @@
 using BrewForge.Application.Abstractions;
+using BrewForge.Application.Training;
 using BrewForge.Application.Common;
 using BrewForge.Application.Recipes;
 using BrewForge.Domain.Common;
 using BrewForge.Domain.Courses;
+using BrewForge.Domain.Identity;
 using BrewForge.Domain.Recipes;
+using BrewForge.Domain.Training;
 using Microsoft.EntityFrameworkCore;
+using System.Text.Json;
 
 namespace BrewForge.Application.Courses;
 
+/// <summary>A trainer as a choice for teaching a session, with whether they may teach this course (BR-34).</summary>
+public sealed record TrainerOptionDto(long Id, string FullName, long? BranchId, bool Eligible, string? Reason);
+
 /// <summary>UC-11 to UC-13 and UC-28: course authoring and approval (SCR-13 to SCR-16, SCR-30).</summary>
-public sealed class CourseService(IBrewForgeDbContext db, CourseRenderer renderer, ICurrentUser currentUser,
-    TimeProvider clock)
+public sealed class CourseService(IBrewForgeDbContext db, CourseRenderer renderer, ILessonMediaStorage media,
+    ICurrentUser currentUser, TimeProvider clock, IImageContentValidator images)
 {
     private static readonly SortMap<Course> Sorting = new SortMap<Course>("title", c => c.Id)
         .Add("id", c => c.Id)
@@ -18,6 +25,11 @@ public sealed class CourseService(IBrewForgeDbContext db, CourseRenderer rendere
         .Add("courseType", c => c.CourseType)
         .Add("state", c => c.State)
         .Add("publishedAt", c => c.PublishedAt);
+
+    private static readonly SortMap<AppUser> TrainerSorting = new SortMap<AppUser>("fullName", u => u.Id)
+        .Add("id", u => u.Id)
+        .Add("fullName", u => u.FullName)
+        .Add("username", u => u.Username);
 
     // ---------------------------------------------------------------- courses
 
@@ -59,6 +71,54 @@ public sealed class CourseService(IBrewForgeDbContext db, CourseRenderer rendere
     public async Task<CourseDetailDto> GetAsync(long id, CancellationToken cancellationToken) =>
         await renderer.RenderAsync(await FindAsync(id, cancellationToken), cancellationToken);
 
+    /// <summary>
+    /// The active trainers, with whether each may teach a session of this course (BR-34): a trainer
+    /// must hold a VALID certificate on the recipe version the course is bound to. A course built from
+    /// no recipe has no version to be certified on, so every active trainer is eligible. Being a TRAINER
+    /// is not enough on its own; the reason says why one is not eligible. Given the branch of the
+    /// class, a trainer who belongs to another branch is not eligible either: they could not see it.
+    /// </summary>
+    public async Task<PagedResult<TrainerOptionDto>> EligibleTrainersAsync(long courseId, PageQuery paging,
+        string? keyword, long? branchId, CancellationToken cancellationToken)
+    {
+        var versionId = await db.Courses.AsNoTracking().Where(c => c.Id == courseId)
+            .Select(c => c.RecipeVersionId).FirstOrDefaultAsync(cancellationToken);
+        if (!await db.Courses.AnyAsync(c => c.Id == courseId, cancellationToken))
+        {
+            throw DomainException.NotFound("Course", courseId);
+        }
+
+        var query = db.Users.AsNoTracking().Include(u => u.Role)
+            .Where(u => u.Role.RoleName == RoleName.Trainer && u.Status == UserStatus.Active);
+        if (!string.IsNullOrWhiteSpace(keyword))
+        {
+            var term = keyword.Trim().ToLower();
+            query = query.Where(u => u.Username.ToLower().Contains(term) || u.FullName.ToLower().Contains(term));
+        }
+
+        // Page over a stable order; eligibility (BR-34) is derived for the page that was drawn.
+        var page = await query.ToPagedAsync(paging, TrainerSorting, u => u, cancellationToken);
+        var pageIds = page.Items.Select(u => u.Id).ToList();
+        var certified = versionId is { } version
+            ? (await db.Certificates.AsNoTracking()
+                .Where(c => c.Status == CertificateStatus.Valid && c.RecipeVersionId == version && pageIds.Contains(c.UserId))
+                .Select(c => c.UserId).ToListAsync(cancellationToken)).ToHashSet()
+            : [];
+
+        var teachingQualified = versionId is { } teachingVersion
+            ? await TrainerQualificationService.TeachingQualifiedAsync(db, teachingVersion, cancellationToken) : [];
+        var items = page.Items.Select(t =>
+        {
+            var reason = branchId is not null && t.BranchId is { } own && own != branchId ? "belongs to another branch"
+                : versionId is not null && certified.Contains(t.Id) && !teachingQualified.Contains(t.Id)
+                    ? "not qualified to teach this SOP version"
+                : versionId is null || certified.Contains(t.Id) ? null
+                : $"not certified on recipe version {versionId}";
+            return new TrainerOptionDto(t.Id, t.FullName, t.BranchId, reason is null, reason);
+        }).ToList();
+        return new PagedResult<TrainerOptionDto>(items, page.Page, page.Size, page.Total);
+    }
+
     public async Task<IReadOnlyList<CourseModuleDto>> GetModulesAsync(long id, CancellationToken cancellationToken)
     {
         var course = await FindAsync(id, cancellationToken);
@@ -79,21 +139,26 @@ public sealed class CourseService(IBrewForgeDbContext db, CourseRenderer rendere
 
         // BR-20 before the duplicate check: a draft version is refused for what it is.
         Course.EnsureUsableAsSource(version);
-        if (request.CourseType == CourseType.Product && version is not null)
+        // One course of a kind per version: the PRODUCT course, and the RECERTIFICATION course beside it.
+        if (request.CourseType is CourseType.Product or CourseType.Recertification && version is not null)
         {
             var existing = await db.Courses.AsNoTracking()
-                .Where(c => c.RecipeVersionId == version.Id && c.CourseType == CourseType.Product
+                .Where(c => c.RecipeVersionId == version.Id && c.CourseType == request.CourseType
                             && c.State != CourseState.Archived)
                 .Select(c => (long?)c.Id).FirstOrDefaultAsync(cancellationToken);
             if (existing is not null)
             {
                 throw DomainException.RuleViolation("BR-18",
-                    $"A course already exists for version {version.VersionNo}. Open the existing course instead of creating a duplicate.",
+                    $"A {request.CourseType.Value.Code()} course already exists for version {version.VersionNo}. Open the existing course instead of creating a duplicate.",
                     "MSG-W04", new ErrorDetail("existingCourseId", existing.Value.ToString()));
             }
         }
 
-        var course = Course.Create(request.CourseType!.Value, request.Title, version, currentUser.RequireUserId());
+        var previous = request.CourseType == CourseType.Recertification && version is not null
+            ? await db.FindPreviousVersionAsync(version, cancellationToken)
+            : null;
+        var course = Course.Create(request.CourseType!.Value, request.Title, version, currentUser.RequireUserId(), previous);
+
         db.Courses.Add(course);
         db.Audit(AuditEntities.Course, () => course.Id, AuditActions.Create, new
         {
@@ -125,8 +190,12 @@ public sealed class CourseService(IBrewForgeDbContext db, CourseRenderer rendere
     {
         var (course, module) = await FindModuleAsync(moduleId, cancellationToken);
         var version = await BoundVersionAsync(course, cancellationToken);
+        var previous = course.CourseType == CourseType.Recertification
+            ? await db.FindPreviousVersionAsync(version, cancellationToken)
+            : null;
 
-        course.RegenerateModule(module, version);
+        course.RegenerateModule(module, version, previous);
+
 
         db.Audit(AuditEntities.CourseModule, () => module.Id, AuditActions.Regenerate,
             new { type = module.ModuleType.Code(), course.RecipeVersionId });
@@ -168,12 +237,89 @@ public sealed class CourseService(IBrewForgeDbContext db, CourseRenderer rendere
     public async Task DeleteLessonAsync(long lessonId, CancellationToken cancellationToken)
     {
         var (course, module, lesson) = await FindLessonAsync(lessonId, cancellationToken);
+        var pictures = lesson.Media.Select(media => media.StorageKey).ToList();
 
         course.RemoveLesson(module, lesson);
 
         db.Audit(AuditEntities.Lesson, () => lessonId, AuditActions.Delete, new { module.Id, lesson.Title });
         await db.SaveChangesAsync(cancellationToken);
+        // The rows went with the lesson; the files go once that is certain.
+        foreach (var key in pictures) await media.DeleteAsync(key, CancellationToken.None);
     }
+
+    // ---------------------------------------------------------------- pictures of a lesson
+
+    /// <summary>
+    /// Adds a picture to a lesson of a draft course. The first bytes of the
+    /// file decide what it is, not its name. 409 BR-30 on a GENERATED module,
+    /// which is the recipe's and not the trainer's to illustrate.
+    /// </summary>
+    public async Task<LessonMediaDto> AddLessonMediaAsync(long lessonId, string? fileName, Stream content,
+        CancellationToken cancellationToken)
+    {
+        var (course, module, lesson) = await FindLessonAsync(lessonId, cancellationToken);
+        // Refused before a byte is read.
+        course.EnsureAcceptsLessonMedia(module, lesson);
+
+        // A picture is small: it is read whole, so that what it is can be told before it is kept.
+        using var buffer = new MemoryStream();
+        var chunk = new byte[81920];
+        int read;
+        while ((read = await content.ReadAsync(chunk, cancellationToken)) > 0)
+        {
+            if (buffer.Length + read > LessonMedia.MaxBytes) LessonMedia.EnsureSize(LessonMedia.MaxBytes + 1);
+            buffer.Write(chunk, 0, read);
+        }
+        LessonMedia.EnsureSize(buffer.Length);
+        var (extension, contentType) = LessonMedia.Format(fileName,
+            buffer.GetBuffer().AsSpan(0, (int)Math.Min(buffer.Length, LessonMedia.SignatureBytes)));
+
+        buffer.Position = 0;
+        images.Validate(buffer, cancellationToken);
+        buffer.Position = 0;
+        var stored = await media.SaveAsync(buffer, extension, LessonMedia.MaxBytes, cancellationToken)
+                     ?? throw DomainException.Validation("The picture is too large.", new ErrorDetail("file", "is too large"));
+        try
+        {
+            var picture = course.AddLessonMedia(module, lesson, currentUser.RequireUserId(),
+                Path.GetFileName(fileName!.Trim()), contentType, stored.SizeBytes, stored.Sha256, stored.Key, clock.GetUtcNow());
+            db.Audit(AuditEntities.Lesson, () => lesson.Id, AuditActions.AddLessonMedia,
+                new { picture.FileName, picture.SizeBytes, picture.Sha256 });
+            await db.SaveChangesAsync(cancellationToken);
+            return LessonMediaDto.From(picture);
+        }
+        catch
+        {
+            // A file nothing refers to is not kept.
+            await media.DeleteAsync(stored.Key, CancellationToken.None);
+            throw;
+        }
+    }
+
+    public async Task DeleteLessonMediaAsync(long mediaId, CancellationToken cancellationToken)
+    {
+        var lessonId = await db.LessonMedia.Where(m => m.Id == mediaId).Select(m => (long?)m.LessonId)
+                           .SingleOrDefaultAsync(cancellationToken)
+                       ?? throw DomainException.NotFound("Lesson picture", mediaId);
+        var (course, module, lesson) = await FindLessonAsync(lessonId, cancellationToken);
+        var picture = lesson.Media.Single(m => m.Id == mediaId);
+
+        course.RemoveLessonMedia(module, lesson, picture);
+
+        db.Audit(AuditEntities.Lesson, () => lesson.Id, AuditActions.RemoveLessonMedia, new { picture.FileName });
+        await db.SaveChangesAsync(cancellationToken);
+        await media.DeleteAsync(picture.StorageKey, CancellationToken.None);
+    }
+
+    /// <summary>The picture itself. Course content is not secret within the chain: any signed-in user may see it.</summary>
+    public async Task<LessonMediaContent> OpenLessonMediaAsync(long mediaId, CancellationToken cancellationToken)
+    {
+        var picture = await db.LessonMedia.AsNoTracking().SingleOrDefaultAsync(m => m.Id == mediaId, cancellationToken)
+                      ?? throw DomainException.NotFound("Lesson picture", mediaId);
+        var content = media.OpenRead(picture.StorageKey) ?? throw DomainException.NotFound("Lesson picture", mediaId);
+        return new LessonMediaContent(content, picture.ContentType, picture.FileName);
+    }
+
 
     // ---------------------------------------------------------------- quiz and checklist
 
@@ -184,10 +330,10 @@ public sealed class CourseService(IBrewForgeDbContext db, CourseRenderer rendere
     {
         var course = await FindAsync(courseId, cancellationToken);
 
-        course.UpdateQuiz(request.Title, request.PassScore);
+        course.UpdateQuiz(request.Title, request.PassScore, request.DrawPerModule);
 
         db.Audit(AuditEntities.Course, () => course.Id, AuditActions.UpdateQuiz,
-            new { course.Quiz.Title, course.Quiz.PassScore });
+            new { course.Quiz.Title, course.Quiz.PassScore, course.Quiz.DrawPerModule });
         await db.SaveChangesAsync(cancellationToken);
         return CourseRenderer.ToDto(course.Quiz);
     }
@@ -295,6 +441,29 @@ public sealed class CourseService(IBrewForgeDbContext db, CourseRenderer rendere
         db.Audit(AuditEntities.Course, () => course.Id, AuditActions.Return, new { comment });
         await db.SaveChangesAsync(cancellationToken);
         return await renderer.RenderAsync(course, cancellationToken);
+    }
+
+    public async Task<IReadOnlyList<CourseReturnHistoryDto>> ReturnHistoryAsync(long courseId, CancellationToken cancellationToken)
+    {
+        var course = await FindAsync(courseId, cancellationToken);
+        if (currentUser.Role == RoleName.Trainer && course.CreatedBy != currentUser.RequireUserId())
+            throw DomainException.Forbidden("COURSE_RETURN_HISTORY", "Only the course author may read its return history.");
+        var entries = await db.AuditLogs.AsNoTracking()
+            .Where(a => a.EntityType == AuditEntities.Course && a.EntityId == courseId && a.Action == AuditActions.Return)
+            .OrderByDescending(a => a.Id).ToListAsync(cancellationToken);
+        return entries.Select(a => new CourseReturnHistoryDto(a.Id, a.UserId, a.CreatedAt, ReadComment(a.PayloadJson))).ToList();
+
+        static string? ReadComment(string? payload)
+        {
+            if (string.IsNullOrWhiteSpace(payload)) return null;
+            try
+            {
+                using var json = JsonDocument.Parse(payload);
+                return json.RootElement.ValueKind == JsonValueKind.Object && json.RootElement.TryGetProperty("comment", out var comment) && comment.ValueKind == JsonValueKind.String
+                    ? comment.GetString() : null;
+            }
+            catch (JsonException) { return null; }
+        }
     }
 
     /// <summary>
@@ -604,7 +773,7 @@ public sealed class CourseService(IBrewForgeDbContext db, CourseRenderer rendere
 
     internal static IQueryable<Course> WithContent(IQueryable<Course> courses) =>
         courses
-            .Include(course => course.Modules).ThenInclude(module => module.Lessons)
+            .Include(course => course.Modules).ThenInclude(module => module.Lessons).ThenInclude(lesson => lesson.Media)
             .Include(course => course.Quiz).ThenInclude(quiz => quiz.Questions);
 
     internal async Task<Course> FindAsync(long id, CancellationToken cancellationToken) =>

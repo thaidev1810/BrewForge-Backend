@@ -52,9 +52,10 @@ public sealed class BranchAuditsController(QualityAuditService audits) : Control
     }
 
     [HttpGet("evidence/{**key}")]
-    public IActionResult Evidence(string key, [FromServices] EvidenceService evidence)
+    public async Task<IActionResult> Evidence(string key, [FromServices] EvidenceService evidence,
+        CancellationToken cancellationToken)
     {
-        var photo = evidence.Open(key);
+        var photo = await evidence.OpenAsync(key, cancellationToken);
         return File(photo.Content, photo.ContentType);
     }
 
@@ -94,11 +95,25 @@ public sealed class CorrectiveActionsController(CorrectiveActionService actions)
     public Task<CorrectiveActionDto> Start(long id, CancellationToken cancellationToken) =>
         actions.StartAsync(id, cancellationToken);
 
-    /// <summary>Enrols the staff named on the action on a course (<c>{ courseId, deadline }</c>) - the retraining assignment.</summary>
+    /// <summary>The staff the action names and the published courses tied to the audited SOP, for the auditor to pick from.</summary>
+    [HttpGet("{id:long}/retraining-options"), Authorize(Policy = Policies.QualityAuditor)]
+    public Task<RetrainingOptionsDto> RetrainingOptions(long id, CancellationToken cancellationToken) =>
+        actions.RetrainingOptionsAsync(id, cancellationToken);
+
+    /// <summary>Enrols the staff named on the action on a course (<c>{ courseId, deadline }</c>), reporting the outcome per employee.</summary>
     [HttpPost("{id:long}/assign-retraining"), Authorize(Policy = Policies.QualityAuditor)]
-    public Task<AssignmentResultDto> AssignRetraining(long id, RetrainingRequest request,
+    public Task<RetrainingResultDto> AssignRetraining(long id, RetrainingRequest request,
         CancellationToken cancellationToken) =>
         actions.AssignRetrainingAsync(id, request, cancellationToken);
+
+    /// <summary>
+    /// Releases one named employee from the action's retraining (<c>{ reason }</c>, required) - for someone who
+    /// left or moved. Recorded in the audit log; the duty then no longer holds the close.
+    /// </summary>
+    [HttpPost("{id:long}/obligations/{employeeId:long}/exempt"), Authorize(Policy = Policies.QualityAuditor)]
+    public Task<CorrectiveActionDto> ExemptObligation(long id, long employeeId, ExemptObligationRequest request,
+        CancellationToken cancellationToken) =>
+        actions.ExemptAsync(id, employeeId, request, cancellationToken);
 
     /// <summary>The auditor closes the action once the deviation is corrected.</summary>
     [HttpPost("{id:long}/close"), Authorize(Policy = Policies.QualityAuditor)]

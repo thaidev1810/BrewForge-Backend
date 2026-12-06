@@ -16,7 +16,7 @@ namespace BrewForge.Api.Tests;
 public sealed class SchemaMappingTests(BrewForgeApiFactory factory)
 {
     [Fact]
-    public async Task Migrations_create_the_45_tables_82_foreign_keys_and_3_triggers()
+    public async Task Migrations_create_the_78_tables_184_foreign_keys_and_7_triggers()
     {
         var (tables, foreignKeys, triggers) = await factory.WithDbAsync(async db => (
             await ScalarAsync(db, """SELECT count(*)::int AS "Value" FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE'"""),
@@ -24,12 +24,23 @@ public sealed class SchemaMappingTests(BrewForgeApiFactory factory)
             await ScalarAsync(db, """SELECT count(DISTINCT trigger_name)::int AS "Value" FROM information_schema.triggers WHERE trigger_schema = 'public'""")));
 
         // The 34 tables and 62 foreign keys of the developer pack; the practical video with its three
-        // foreign keys (002); notifications and push subscriptions with one each (003); categories and branch
-        // audits with 7 foreign keys over four tables (004); products, question bank, practical schedule and
-        // settings with 8 over four more (005).
-        Assert.Equal(45, tables);
-        Assert.Equal(82, foreignKeys);
-        Assert.Equal(3, triggers);
+        // foreign keys (002); notifications and push subscriptions with one each (003); categories and
+        // branch audits (004: 4 tables, 7 foreign keys); products, question bank, practical schedule and
+        // settings (005: 4 tables, 8 foreign keys); the impact run header (006: 1 table, no foreign key);
+        // the variants of a version and their ingredients, frozen by two triggers of their own (008); the
+        // pictures of a lesson (009); feedback on a recipe (011); progress per lesson (012: 1 table, 3
+        // foreign keys). 007 and 010 only add columns. The POS import idempotency ledger, keyed by user
+        // and key, with a foreign key to the user (016: 1 table, 1 foreign key). Stock receipts and counts
+        // for ingredient loss control, each with three foreign keys (019: 2 tables, 6 foreign keys). Retraining
+        // obligations of corrective actions, with six foreign keys (020: 1 table, 6 foreign keys). The log of
+        // schema scripts applied, for GET /system/info (022: 1 table, no foreign key).
+        // 027 adds seven version-scoped trainer qualification tables and 25 foreign keys.
+        // 028 adds the branch manager who confirmed a launch (1 foreign key, G-13).
+        // 029 adds two review tables with three foreign keys, and freezes each cycle's
+        // regulation reference with one foreign key. 032 adds the transition approver foreign key.
+        Assert.Equal(78, tables);
+        Assert.Equal(184, foreignKeys);
+        Assert.Equal(7, triggers);
     }
 
     [Fact]
@@ -44,6 +55,33 @@ public sealed class SchemaMappingTests(BrewForgeApiFactory factory)
 
         // Nothing is created twice and nothing is lost: this is what every start of the API does.
         Assert.Equal(before, await factory.RowCountsAsync());
+    }
+
+    [Fact]
+    public async Task Migration_015_clears_duplicate_revocations_of_an_older_database_before_building_its_index()
+    {
+        // A database from before 015: no unique index, and the race it closes has left two revocations of a token.
+        var tokenId = Random.Shared.NextInt64(1L << 40, long.MaxValue);
+        await factory.WithDbAsync(async db =>
+        {
+            await db.Database.ExecuteSqlRawAsync("DROP INDEX IF EXISTS ux_refresh_token_single_revoke");
+            await db.Database.ExecuteSqlAsync(
+                $"INSERT INTO audit_log (entity_type, entity_id, action) VALUES ('RefreshToken', {tokenId}, 'REVOKE'), ('RefreshToken', {tokenId}, 'REVOKE')");
+        });
+
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<DatabaseInitializer>().ApplySchemaAsync();
+        }
+
+        var (revocations, indexBuilt, trigger) = await factory.WithDbAsync(async db => (
+            await ScalarAsync(db, $"SELECT count(*)::int AS \"Value\" FROM audit_log WHERE entity_type = 'RefreshToken' AND action = 'REVOKE' AND entity_id = {tokenId}"),
+            await ScalarAsync(db, "SELECT count(*)::int AS \"Value\" FROM pg_indexes WHERE indexname = 'ux_refresh_token_single_revoke'"),
+            await db.Database.SqlQueryRaw<string>("SELECT tgenabled::text AS \"Value\" FROM pg_trigger WHERE tgname = 'trg_audit_log_no_update'").SingleAsync()));
+
+        Assert.Equal(1, revocations);   // the earliest kept, the duplicate gone
+        Assert.Equal(1, indexBuilt);
+        Assert.Equal("O", trigger);     // the append-only trigger is enabled again
     }
 
     [Fact]
@@ -64,7 +102,9 @@ public sealed class SchemaMappingTests(BrewForgeApiFactory factory)
                     continue;
                 }
 
-                var mapped = entity.GetProperties().Select(p => p.GetColumnName()).ToList();
+                // xmin is a Postgres system column (the row version used as a concurrency token);
+                // it is a real column but information_schema.columns never lists it, so leave it out.
+                var mapped = entity.GetProperties().Select(p => p.GetColumnName()).Where(c => c != "xmin").ToList();
                 found.AddRange(mapped.Except(actual).Select(c => $"{table}.{c}: mapped by {entity.ClrType.Name} but not in the schema"));
                 found.AddRange(actual.Except(mapped).Select(c => $"{table}.{c}: in the schema but not mapped by {entity.ClrType.Name}"));
             }

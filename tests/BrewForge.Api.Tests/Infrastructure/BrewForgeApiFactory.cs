@@ -1,4 +1,4 @@
-using System.Collections.Concurrent;
+﻿using System.Collections.Concurrent;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -9,9 +9,12 @@ using BrewForge.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
+using Microsoft.IdentityModel.JsonWebTokens;
 using Npgsql;
 
 namespace BrewForge.Api.Tests.Infrastructure;
@@ -34,11 +37,69 @@ public sealed class BrewForgeApiFactory : WebApplicationFactory<Program>, IAsync
     private const string DefaultServer = "Host=localhost;Port=5432;Username=brewforge;Password=brewforge";
 
     private readonly string _server = Environment.GetEnvironmentVariable("BREWFORGE_TEST_DB") ?? DefaultServer;
-    private readonly string _database = $"brewforge_test_{Guid.NewGuid():N}";
+    private string _database = $"brewforge_test_{Guid.NewGuid():N}";
     private readonly ConcurrentDictionary<string, string> _accessTokens = new();
+    private bool _retainBrowserResources;
+    private int? _browserPort;
+    private int _browserFrontendPort = 5176;
+    private bool _attachedBrowserDatabase;
+    private bool _pilotDemoEnabled;
+    public void EnablePilotDemo() => _pilotDemoEnabled = true;
+    private bool _ownedRealPush;
+    public void EnableOwnedRealPush() { RetainStandaloneEvidence(); _ownedRealPush = true; }
+    private TimeProvider? _pilotClock;
+    public void UsePilotClock(TimeProvider value) => _pilotClock = value;
+    public void SeedAccessToken(string username, string token) => _accessTokens[username] = token;
+    public bool HasSeededAccessToken(string username) => _accessTokens.ContainsKey(username);
+    public void UseExistingDatabase(string database)
+    {
+        if (!System.Text.RegularExpressions.Regex.IsMatch(database, "^brewforge_test_[a-f0-9]{32}$"))
+            throw new InvalidOperationException("The calendar test can attach only to its isolated test database.");
+        _database = database;
+        _attachedBrowserDatabase = true;
+    }
+    public string TestDatabaseName => _database;
+
+    public void RetainStandaloneEvidence()
+    {
+        var target = new NpgsqlConnectionStringBuilder(_server);
+        if (target.Host is not ("localhost" or "127.0.0.1" or "::1")) throw new InvalidOperationException("Evidence retention requires a loopback test server.");
+        _retainBrowserResources = true;
+    }
+
+    // Opt-in real HTTP host for browser tests. Ordinary integration tests retain
+    // their existing ephemeral lifecycle; browser resources survive for review.
+    public void EnableBrowserHost(int port, int frontendPort = 5176)
+    {
+        if (!((port == 5114 && frontendPort == 5176) || (port == 5115 && frontendPort == 5177) || (port == 5120 && frontendPort == 5180) || (port == 5121 && frontendPort == 5181))) throw new ArgumentOutOfRangeException(nameof(port));
+        var target = new NpgsqlConnectionStringBuilder(_server);
+        if (target.Host is not ("localhost" or "127.0.0.1" or "::1"))
+            throw new InvalidOperationException("Browser test database must use a loopback server.");
+        _retainBrowserResources = true;
+        _browserPort = port;
+        _browserFrontendPort = frontendPort;
+        UseKestrel(port);
+    }
 
     /// <summary>Where the recordings uploaded in this run are kept. Removed with the database.</summary>
-    public string VideoRoot { get; } = Path.Combine(Path.GetTempPath(), $"brewforge-test-videos-{Guid.NewGuid():N}");
+    public string VideoRoot { get; private set; } = Path.Combine(Path.GetTempPath(), $"brewforge-test-videos-{Guid.NewGuid():N}");
+
+    /// <summary>Reopen only an explicitly retained loopback browser-test database, without migration/seed.</summary>
+    public void AttachRetainedBrowserDatabase(string database, string storage)
+    {
+        if (!_retainBrowserResources || !System.Text.RegularExpressions.Regex.IsMatch(database, "^brewforge_test_[a-f0-9]{32}$"))
+            throw new InvalidOperationException("Only a retained isolated browser-test database can be reopened.");
+        var root = Path.GetFullPath(storage);
+        var parentPath = Path.GetDirectoryName(root);
+        if (parentPath is null) throw new InvalidOperationException("The retained storage must not be a filesystem root.");
+        var parent = Path.TrimEndingDirectorySeparator(parentPath);
+        var temp = Path.TrimEndingDirectorySeparator(Path.GetFullPath(Path.GetTempPath()));
+        if (!parent.Equals(temp, StringComparison.OrdinalIgnoreCase) || !System.Text.RegularExpressions.Regex.IsMatch(Path.GetFileName(root), "^brewforge-test-videos-[a-f0-9]{32}$") || !Directory.Exists(root))
+            throw new InvalidOperationException("The retained storage must be the exact existing test directory under the system temporary directory.");
+        _database = database;
+        VideoRoot = root;
+        _attachedBrowserDatabase = true;
+    }
 
     public static JsonSerializerOptions Json { get; } = new(JsonSerializerDefaults.Web);
 
@@ -48,10 +109,20 @@ public sealed class BrewForgeApiFactory : WebApplicationFactory<Program>, IAsync
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         builder.UseEnvironment("Testing");
+        if (_ownedRealPush)
+        {
+            builder.ConfigureLogging(logging=>logging.AddFilter("System.Net.Http.HttpClient",LogLevel.None));
+            var secretPath=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),"Microsoft","UserSecrets","BrewForge.Api.Local","secrets.json");
+            using var secret=JsonDocument.Parse(File.ReadAllText(secretPath));
+            foreach(var key in new[]{"WebPush:Subject","WebPush:PublicKey","WebPush:PrivateKey"})
+                builder.UseSetting(key,secret.RootElement.GetProperty(key).GetString());
+        }
+        builder.UseSetting("PilotDemo:Enabled", _pilotDemoEnabled ? "true" : "false");
+        if (_browserPort.HasValue) builder.UseSetting("Cors:AllowedOrigins:0", "http://localhost:" + _browserFrontendPort);
         builder.UseSetting("ConnectionStrings:BrewForge", ConnectionString);
         builder.UseSetting("Jwt:SigningKey", "integration-test-signing-key-0123456789-abcdefghij");
-        builder.UseSetting("Database:InitializeOnStartup", "true");
-        builder.UseSetting("Seed:Enabled", "true");
+        builder.UseSetting("Database:InitializeOnStartup", _attachedBrowserDatabase ? "false" : "true");
+        builder.UseSetting("Seed:Enabled", _attachedBrowserDatabase ? "false" : "true");
         builder.UseSetting("Seed:DefaultPassword", SeedPassword);
         // Cheap parameters keep the suite fast; the algorithm is still Argon2id.
         builder.UseSetting("Argon2:MemoryKib", "8192");
@@ -59,11 +130,24 @@ public sealed class BrewForgeApiFactory : WebApplicationFactory<Program>, IAsync
         // The scheduler does not run on its own in tests; a test runs it when it wants it to.
         builder.UseSetting("Scheduler:PilotEndIntervalMinutes", "0");
         builder.UseSetting("Scheduler:NotificationIntervalSeconds", "0");
+        builder.UseSetting("Scheduler:ReminderIntervalMinutes", "0");
         builder.UseSetting("Storage:PracticalVideoRoot", VideoRoot);
+        builder.UseSetting("Storage:LessonMediaRoot", Path.Combine(VideoRoot, "lesson-media"));
 
         // No test ever reaches a real language model.
         builder.ConfigureTestServices(services =>
         {
+            if (_pilotClock is not null) services.RemoveAll<TimeProvider>();
+            if (_pilotClock is not null) services.AddSingleton<TimeProvider>(new BrewForge.Infrastructure.Persistence.DatabasePrecisionTimeProvider(_pilotClock));
+            if (_pilotClock is not null) {
+                services.RemoveAll<BrewForge.Application.Launch.PilotService>();
+                services.AddScoped(p => new BrewForge.Application.Launch.PilotService(
+                    p.GetRequiredService<BrewForge.Application.Abstractions.IBrewForgeDbContext>(),
+                    p.GetRequiredService<BrewForge.Application.Launch.LaunchReadinessService>(),
+                    p.GetRequiredService<BrewForge.Application.Launch.LaunchHistory>(),
+                    p.GetRequiredService<BrewForge.Application.Abstractions.ICurrentUser>(), _pilotClock,
+                    p.GetRequiredService<BrewForge.Application.Launch.PilotDemoPolicy>()));
+            }
             services.RemoveAll<IRecipeDraftModel>();
             services.AddSingleton<IRecipeDraftModel>(DraftModel);
             // Nor a real mail server or push service.
@@ -71,6 +155,11 @@ public sealed class BrewForgeApiFactory : WebApplicationFactory<Program>, IAsync
             services.AddSingleton<IEmailSender>(Email);
             services.RemoveAll<IPushSender>();
             services.AddSingleton<IPushSender>(Push);
+            if (_ownedRealPush)
+            {
+                services.RemoveAll<IPushSender>();
+                services.AddHttpClient<IPushSender,BrewForge.Infrastructure.Notifications.WebPushSender>(http=>http.Timeout=TimeSpan.FromSeconds(20));
+            }
         });
     }
 
@@ -87,7 +176,7 @@ public sealed class BrewForgeApiFactory : WebApplicationFactory<Program>, IAsync
     {
         try
         {
-            await ExecuteOnServerAsync($"CREATE DATABASE \"{_database}\"");
+            if (!_attachedBrowserDatabase) await ExecuteOnServerAsync($"CREATE DATABASE \"{_database}\"");
         }
         catch (Exception exception) when (exception is NpgsqlException or System.Net.Sockets.SocketException)
         {
@@ -96,12 +185,21 @@ public sealed class BrewForgeApiFactory : WebApplicationFactory<Program>, IAsync
                 "'scripts/start-db.ps1', or point BREWFORGE_TEST_DB at a server. " + exception.Message, exception);
         }
 
-        _ = Server; // starts the host, which applies the schema and the seed
+        using var startup = CreateClient(); // starts TestServer or the opt-in isolated Kestrel host
+        if (_attachedBrowserDatabase)
+        {
+            using var response = await startup.GetAsync("/api/v1/system/info");
+            using var info = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+            if (!response.IsSuccessStatusCode || !info.RootElement.GetProperty("ready").GetBoolean()
+                || info.RootElement.GetProperty("environment").GetString() != "Testing")
+                throw new InvalidOperationException("Retained test database is not ready; no migration or seed was attempted.");
+        }
     }
 
     async Task IAsyncLifetime.DisposeAsync()
     {
         await base.DisposeAsync();
+        if (_retainBrowserResources) return;
         NpgsqlConnection.ClearAllPools();
         await ExecuteOnServerAsync($"DROP DATABASE IF EXISTS \"{_database}\" WITH (FORCE)");
         if (Directory.Exists(VideoRoot)) Directory.Delete(VideoRoot, recursive: true);
@@ -110,7 +208,11 @@ public sealed class BrewForgeApiFactory : WebApplicationFactory<Program>, IAsync
     /// <summary>A client carrying a valid access token of the seeded user.</summary>
     public async Task<HttpClient> ClientForAsync(string username)
     {
-        if (!_accessTokens.TryGetValue(username, out var token))
+        // A full run may outlive the ordinary 15-minute access token. Authenticate a new client
+        // with a fresh token instead of making unrelated later tests fail with TOKEN_EXPIRED.
+        // Production lifetimes and explicit auth/expiry test clients remain unchanged.
+        if (!_accessTokens.TryGetValue(username, out var token)
+            || (!HasSeededAccessToken(username) && new JsonWebToken(token).ValidTo <= DateTime.UtcNow.AddMinutes(1)))
         {
             token = (await LoginAsync(username)).AccessToken;
             _accessTokens[username] = token;

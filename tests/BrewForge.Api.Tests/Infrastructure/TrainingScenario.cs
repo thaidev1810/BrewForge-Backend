@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
+using BrewForge.Domain.Training;
 
 namespace BrewForge.Api.Tests.Infrastructure;
 
@@ -17,7 +18,7 @@ public static class TrainingScenario
     public const string Enrollments = "/api/v1/enrollments";
     public const string Regulations = "/api/v1/training-regulations";
 
-    public static DateOnly Today => DateOnly.FromDateTime(DateTime.UtcNow);
+    public static DateOnly Today => TrainingCalendar.DateOf(DateTimeOffset.UtcNow);
 
     /// <summary>
     /// Arranges a certificate that "was issued earlier". The application has
@@ -27,6 +28,34 @@ public static class TrainingScenario
     public static Task CertifyAsync(this BrewForgeApiFactory factory, long userId, long courseId, long recipeVersionId) =>
         factory.WithDbAsync(db => db.Database.ExecuteSqlAsync(
             $"INSERT INTO certificate (user_id, course_id, recipe_version_id) VALUES ({userId}, {courseId}, {recipeVersionId})"));
+
+    /// <summary>
+    /// Makes induction the prerequisite of PRODUCT courses for the duration of a test, as a training manager
+    /// may choose to (the seed sets none). Dispose to put the regulation back as it was; the tests of the
+    /// collection run one at a time, so no other test sees the change.
+    /// </summary>
+    public static async Task<IAsyncDisposable> RequireInductionBeforeProductAsync(this BrewForgeApiFactory factory)
+    {
+        await SetProductPrerequisiteAsync(factory, "INDUCTION");
+        return new Restore(() => SetProductPrerequisiteAsync(factory, null));
+    }
+
+    private static Task SetProductPrerequisiteAsync(BrewForgeApiFactory factory, string? prerequisite) =>
+        factory.WithDbAsync(db => db.Database.ExecuteSqlAsync(
+            $"UPDATE training_regulation SET prerequisite_type = {prerequisite} WHERE course_type = 'PRODUCT'"));
+
+    private sealed class Restore(Func<Task> undo) : IAsyncDisposable
+    {
+        public async ValueTask DisposeAsync() => await undo();
+    }
+
+    /// <summary>
+    /// Marks a user as having passed the induction, the prerequisite of a PRODUCT course: a certificate
+    /// on the seeded INDUCTION course, which is what the prerequisite check looks for (no version needed).
+    /// </summary>
+    public static Task PassInductionAsync(this BrewForgeApiFactory factory, long userId) =>
+        factory.WithDbAsync(db => db.Database.ExecuteSqlAsync(
+            $"INSERT INTO certificate (user_id, course_id) SELECT {userId}, id FROM course WHERE course_type = 'INDUCTION' ORDER BY id LIMIT 1"));
 
     /// <summary>
     /// A PUBLISHED course and a PLANNED class for it, with the given number

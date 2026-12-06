@@ -40,11 +40,14 @@ public sealed class SkillService(IBrewForgeDbContext db, ICurrentUser currentUse
         var users = await query.OrderBy(u => u.FullName).ToListAsync(cancellationToken);
 
         var skills = await SkillsAsync(users.Select(u => u.Id).ToList(), cancellationToken);
-        var today = DateOnly.FromDateTime(clock.GetUtcNow().UtcDateTime);
+        var now = clock.GetUtcNow();
         var overdue = (await db.Enrollments.AsNoTracking()
-                .Where(e => e.DueDate < today && e.State != EnrollmentState.Closed && e.State != EnrollmentState.Passed)
-                .Select(e => e.UserId).ToListAsync(cancellationToken))
-            .GroupBy(id => id).ToDictionary(g => g.Key, g => g.Count());
+                .Where(e => (e.State == EnrollmentState.Assigned || e.State == EnrollmentState.InProgress || e.State == EnrollmentState.Eligible)
+                    && e.DueDate != null)
+                .Select(e => new { e.UserId, e.DueDate, e.PolicyTimeZone })
+                .ToListAsync(cancellationToken))
+            .Where(e => TrainingCalendar.EndExclusive(e.DueDate!.Value, e.PolicyTimeZone) <= now)
+            .GroupBy(e => e.UserId).ToDictionary(g => g.Key, g => g.Count());
         var branchIds = users.Select(u => u.BranchId).Where(b => b is not null).Distinct().ToList();
         var codes = await db.Branches.AsNoTracking().Where(b => branchIds.Contains(b.Id))
             .ToDictionaryAsync(b => b.Id, b => b.BranchCode, cancellationToken);

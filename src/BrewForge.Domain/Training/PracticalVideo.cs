@@ -14,6 +14,7 @@ public sealed class PracticalVideo
 
     /// <summary>The largest recording that is accepted.</summary>
     public const long MaxBytes = 200L * 1024 * 1024;
+    public const int SignatureBytes = 4096;
 
     private static readonly Dictionary<string, string> ContentTypes = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -68,4 +69,22 @@ public sealed class PracticalVideo
             .Check(sizeBytes > 0, "file", "is empty")
             .Check(sizeBytes <= MaxBytes, "file", $"is larger than {MaxBytes / (1024 * 1024)} MB")
             .ThrowIfAny();
+
+    /// <summary>Container validation, not a claim about codec or practical skill.</summary>
+    public static void EnsureContent(string? fileName, ReadOnlySpan<byte> start)
+    {
+        var extension = Format(fileName).Extension;
+        var ebml = start.StartsWith<byte>([0x1A, 0x45, 0xDF, 0xA3]) && start.IndexOf("webm"u8) >= 0;
+        var iso = start.Length >= 16 && start.Slice(4, 4).SequenceEqual("ftyp"u8);
+        var quickTime = iso && start.Slice(8, 4).SequenceEqual("qt  "u8);
+        var legacyQuickTime = start.Length >= 12 && (start.Slice(4,4).SequenceEqual("moov"u8) || start.Slice(4,4).SequenceEqual("wide"u8));
+        var matches = extension switch
+        {
+            ".webm" => ebml,
+            ".mov" => quickTime || legacyQuickTime,
+            ".mp4" => iso && !quickTime,
+            _ => false,
+        };
+        new FieldErrors().Check(matches, "file", "content does not match the named video container").ThrowIfAny();
+    }
 }

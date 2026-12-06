@@ -24,6 +24,7 @@ public sealed class TrainingRegulationService(IBrewForgeDbContext db, ICurrentUs
     {
         Require(request);
         await EnsureNotRetroactiveAsync(request.CourseType!.Value, request.EffectiveFrom!.Value, cancellationToken);
+        await EnsureNoPrerequisiteCycleAsync(request.CourseType.Value, request.PrerequisiteType, cancellationToken);
 
         var regulation = TrainingRegulation.Create(request.CourseType.Value, request.MandatoryForRole,
             request.PrerequisiteType, request.DueDays!.Value, request.MaxRetakes ?? TrainingRules.Default.MaxRetakes,
@@ -58,6 +59,7 @@ public sealed class TrainingRegulationService(IBrewForgeDbContext db, ICurrentUs
             ? request.EffectiveFrom.Value
             : regulation.EffectiveFrom;
         await EnsureNotRetroactiveAsync(regulation.CourseType, earliest, cancellationToken);
+        await EnsureNoPrerequisiteCycleAsync(regulation.CourseType, request.PrerequisiteType, cancellationToken);
 
         regulation.Update(request.MandatoryForRole, request.PrerequisiteType, request.DueDays!.Value,
             request.MaxRetakes ?? regulation.MaxRetakes, request.MinAttendancePct ?? regulation.MinAttendancePct,
@@ -71,6 +73,7 @@ public sealed class TrainingRegulationService(IBrewForgeDbContext db, ICurrentUs
 
     public const string RegulationReason = "REGULATION";
     public const string ShortfallReason = "BRANCH_SHORTFALL";
+    public const string RecertificationReason = "RECERTIFICATION";
 
     /// <summary>
     /// Who must be trained, from two sources combined. The regulation: every
@@ -85,13 +88,75 @@ public sealed class TrainingRegulationService(IBrewForgeDbContext db, ICurrentUs
     {
         var byRegulation = await RegulationNeedsAsync(branchId, courseId, cancellationToken);
         var byShortfall = await ShortfallNeedsAsync(branchId, courseId, cancellationToken);
+        var toRecertify = await RecertificationNeedsAsync(branchId, courseId, cancellationToken);
+
+        // Somebody who only needs what changed is not also sent to the whole course of that version.
+        var recertifying = toRecertify.Select(n => (n.Need.UserId, n.VersionId)).ToHashSet();
+        var fullCourseIds = byRegulation.Concat(byShortfall).Select(n => n.CourseId).Distinct().ToList();
+        var versionOf = await db.Courses.AsNoTracking().Where(c => fullCourseIds.Contains(c.Id))
+            .ToDictionaryAsync(c => c.Id, c => c.RecipeVersionId, cancellationToken);
+        bool Recertifies(TrainingNeedDto need) =>
+            versionOf.GetValueOrDefault(need.CourseId) is { } versionId && recertifying.Contains((need.UserId, versionId));
 
         var covered = byShortfall.Select(n => (n.UserId, n.CourseId)).ToHashSet();
         return
         [
-            .. byShortfall.Concat(byRegulation.Where(n => !covered.Contains((n.UserId, n.CourseId))))
+            .. toRecertify.Select(n => n.Need)
+                .Concat(byShortfall.Where(n => !Recertifies(n)))
+                .Concat(byRegulation.Where(n => !covered.Contains((n.UserId, n.CourseId)) && !Recertifies(n)))
                 .OrderBy(n => n.BranchId).ThenBy(n => n.Username).ThenBy(n => n.CourseTitle),
         ];
+    }
+
+    /// <summary>
+    /// Re-training after a recipe change: for every published
+    /// recertification course, the staff who were certified on an earlier
+    /// version of its drink and hold no valid certificate on the version it
+    /// is bound to.
+    /// </summary>
+    private async Task<List<(TrainingNeedDto Need, long VersionId)>> RecertificationNeedsAsync(long? branchId,
+        long? courseId, CancellationToken cancellationToken)
+    {
+        var courses = await db.Courses.AsNoTracking()
+            .Where(c => c.State == CourseState.Published && c.CourseType == CourseType.Recertification
+                        && c.RecipeVersionId != null && (courseId == null || c.Id == courseId))
+            .ToListAsync(cancellationToken);
+        if (courses.Count == 0) return [];
+
+        var staff = await db.Users.AsNoTracking().Include(u => u.Role)
+            .Where(u => u.Status == UserStatus.Active
+                        && (u.Role.RoleName == RoleName.Trainee || u.Role.RoleName == RoleName.Trainer)
+                        && (branchId == null || u.BranchId == branchId))
+            .ToListAsync(cancellationToken);
+        var staffIds = staff.Select(u => u.Id).ToList();
+        var courseIds = courses.Select(c => c.Id).ToList();
+        var versionIds = courses.Select(c => c.RecipeVersionId!.Value).Distinct().ToList();
+        var certified = (await db.Certificates.AsNoTracking()
+                .Where(c => c.Status == CertificateStatus.Valid && c.RecipeVersionId != null
+                            && versionIds.Contains(c.RecipeVersionId.Value) && staffIds.Contains(c.UserId))
+                .Select(c => new { c.UserId, VersionId = c.RecipeVersionId!.Value }).ToListAsync(cancellationToken))
+            .Select(c => (c.UserId, c.VersionId)).ToHashSet();
+        var enrolled = (await db.Enrollments.AsNoTracking()
+                .Where(e => e.State != EnrollmentState.Closed && courseIds.Contains(e.CourseId) && staffIds.Contains(e.UserId))
+                .Select(e => new { e.UserId, e.CourseId, e.State }).ToListAsync(cancellationToken))
+            .GroupBy(e => (e.UserId, e.CourseId)).ToDictionary(g => g.Key, g => g.First().State);
+        var today = TrainingCalendar.DateOf(clock.GetUtcNow());
+        var rules = TrainingRegulation.Resolve(await db.TrainingRegulations.AsNoTracking().ToListAsync(cancellationToken),
+            CourseType.Recertification, today);
+
+        var needs = new List<(TrainingNeedDto, long)>();
+        foreach (var course in courses)
+        {
+            var versionId = course.RecipeVersionId!.Value;
+            var certifiedBefore = await db.CertifiedOnEarlierVersionAsync(versionId, staffIds, cancellationToken);
+            foreach (var user in staff.Where(u => certifiedBefore.Contains(u.Id) && !certified.Contains((u.Id, versionId))))
+            {
+                needs.Add((new TrainingNeedDto(user.Id, user.Username, user.FullName, user.BranchId, course.Id,
+                    course.Title, course.CourseType, RecertificationReason, rules.RegulationId, rules.DueDays, null,
+                    enrolled.TryGetValue((user.Id, course.Id), out var state) ? state : null), versionId));
+            }
+        }
+        return needs;
     }
 
     /// <summary>
@@ -110,8 +175,13 @@ public sealed class TrainingRegulationService(IBrewForgeDbContext db, ICurrentUs
         if (shortOf.Count == 0) return [];
 
         var versionIds = shortOf.Select(s => s.VersionId).Distinct().ToList();
+        // The branch shortfall is about certifying staff on the drink's SOP, which is the PRODUCT
+        // course of the version. A RECERTIFICATION course may be published on the same version, so
+        // without this filter two courses would share a key and the dictionary would throw (G-25).
+        // ux_course_one_per_version keeps a version's published PRODUCT course unique.
         var courses = (await db.Courses.AsNoTracking()
-                .Where(c => c.State == CourseState.Published && c.RecipeVersionId != null
+                .Where(c => c.State == CourseState.Published && c.CourseType == CourseType.Product
+                            && c.RecipeVersionId != null
                             && versionIds.Contains(c.RecipeVersionId.Value) && (courseId == null || c.Id == courseId))
                 .ToListAsync(cancellationToken))
             .ToDictionary(c => c.RecipeVersionId!.Value);
@@ -133,7 +203,7 @@ public sealed class TrainingRegulationService(IBrewForgeDbContext db, ICurrentUs
                 .Where(e => e.State != EnrollmentState.Closed && courseIds.Contains(e.CourseId) && staffIds.Contains(e.UserId))
                 .Select(e => new { e.UserId, e.CourseId, e.State }).ToListAsync(cancellationToken))
             .GroupBy(e => (e.UserId, e.CourseId)).ToDictionary(g => g.Key, g => g.First().State);
-        var today = DateOnly.FromDateTime(clock.GetUtcNow().UtcDateTime);
+        var today = TrainingCalendar.DateOf(clock.GetUtcNow());
         var regulations = await db.TrainingRegulations.AsNoTracking().ToListAsync(cancellationToken);
 
         var needs = new List<TrainingNeedDto>();
@@ -155,7 +225,7 @@ public sealed class TrainingRegulationService(IBrewForgeDbContext db, ICurrentUs
     private async Task<List<TrainingNeedDto>> RegulationNeedsAsync(long? branchId, long? courseId,
         CancellationToken cancellationToken)
     {
-        var today = DateOnly.FromDateTime(clock.GetUtcNow().UtcDateTime);
+        var today = TrainingCalendar.DateOf(clock.GetUtcNow());
         var inForce = (await db.TrainingRegulations.AsNoTracking().ToListAsync(cancellationToken))
             .Where(r => r.EffectiveFrom <= today && r.MandatoryForRole is not null)
             .GroupBy(r => r.CourseType)
@@ -185,6 +255,13 @@ public sealed class TrainingRegulationService(IBrewForgeDbContext db, ICurrentUs
                 .Select(e => new { e.UserId, e.CourseId, e.State }).ToListAsync(cancellationToken))
             .GroupBy(e => (e.UserId, e.CourseId)).ToDictionary(g => g.Key, g => g.First().State);
 
+        var boundVersions = courses.Select(c => c.RecipeVersionId).OfType<long>().Distinct().ToList();
+        var certifiedOnVersion = (await db.Certificates.AsNoTracking()
+                .Where(c => c.Status == CertificateStatus.Valid && c.RecipeVersionId != null
+                            && boundVersions.Contains(c.RecipeVersionId.Value) && userIds.Contains(c.UserId))
+                .Select(c => new { c.UserId, VersionId = c.RecipeVersionId!.Value }).ToListAsync(cancellationToken))
+            .Select(c => (c.UserId, c.VersionId)).ToHashSet();
+
         var needs = new List<TrainingNeedDto>();
         foreach (var regulation in inForce)
         {
@@ -193,6 +270,7 @@ public sealed class TrainingRegulationService(IBrewForgeDbContext db, ICurrentUs
                 foreach (var user in users.Where(u => u.Role.RoleName == regulation.MandatoryForRole))
                 {
                     if (certified.Contains((user.Id, course.Id))) continue;
+                    if (course.RecipeVersionId is { } versionId && certifiedOnVersion.Contains((user.Id, versionId))) continue;
                     needs.Add(new TrainingNeedDto(user.Id, user.Username, user.FullName, user.BranchId, course.Id,
                         course.Title, course.CourseType, RegulationReason, regulation.Id, regulation.DueDays,
                         regulation.PrerequisiteType,
@@ -207,12 +285,43 @@ public sealed class TrainingRegulationService(IBrewForgeDbContext db, ICurrentUs
         CancellationToken cancellationToken)
     {
         var latest = await db.Enrollments.IgnoreQueryFilters()
-            .Join(db.Courses, e => e.CourseId, c => c.Id, (e, c) => new { e.EnrolledAt, c.CourseType })
+            .Join(db.Courses, e => e.CourseId, c => c.Id, (e, c) => new { e.PolicyAssignedOn, c.CourseType })
             .Where(x => x.CourseType == courseType)
-            .MaxAsync(x => (DateTimeOffset?)x.EnrolledAt, cancellationToken);
+            .MaxAsync(x => (DateOnly?)x.PolicyAssignedOn, cancellationToken);
 
         TrainingRegulation.EnsureNotRetroactive(effectiveFrom,
-            latest is { } at ? DateOnly.FromDateTime(at.UtcDateTime) : null);
+            latest);
+    }
+
+    /// <summary>
+    /// G-09: a prerequisite must not point a course type at itself, nor form a cycle through the
+    /// prerequisites of other course types, which would make the chain impossible to ever complete.
+    /// </summary>
+    private async Task EnsureNoPrerequisiteCycleAsync(CourseType courseType, CourseType? prerequisiteType,
+        CancellationToken cancellationToken)
+    {
+        if (prerequisiteType is null) return;
+        if (prerequisiteType == courseType)
+        {
+            throw DomainException.Validation("A course type cannot be its own prerequisite.",
+                new ErrorDetail("prerequisiteType", "must differ from courseType"));
+        }
+
+        var today = TrainingCalendar.DateOf(clock.GetUtcNow());
+        var all = await db.TrainingRegulations.AsNoTracking().ToListAsync(cancellationToken);
+        var prerequisiteOf = all.GroupBy(r => r.CourseType)
+            .ToDictionary(g => g.Key, g => TrainingRegulation.InForce(g, g.Key, today)?.PrerequisiteType);
+        prerequisiteOf[courseType] = prerequisiteType;   // the change being made
+
+        var seen = new HashSet<CourseType> { courseType };
+        var cursor = prerequisiteType.Value;
+        while (seen.Add(cursor))
+        {
+            if (!prerequisiteOf.TryGetValue(cursor, out var next) || next is null) return;
+            cursor = next.Value;
+        }
+        throw DomainException.Validation("The prerequisite chain forms a cycle.",
+            new ErrorDetail("prerequisiteType", "creates a circular dependency"));
     }
 
     private static void Require(TrainingRegulationRequest request) =>

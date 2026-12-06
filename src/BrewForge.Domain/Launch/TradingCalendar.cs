@@ -17,8 +17,14 @@ public enum LaunchChangeKind
     /// <summary>LIVE to LIVE: the branch moved to another version of the drink.</summary>
     VersionMoved,
 
-    /// <summary>LIVE to WITHDRAWN.</summary>
+    /// <summary>LIVE (or SUSPENDED) to WITHDRAWN.</summary>
     Withdrawn,
+
+    /// <summary>LIVE to SUSPENDED: a failed critical audit item stopped the sale (BR-46).</summary>
+    Suspended,
+
+    /// <summary>SUSPENDED to LIVE: the corrective action closed.</summary>
+    Resumed,
 }
 
 /// <summary>
