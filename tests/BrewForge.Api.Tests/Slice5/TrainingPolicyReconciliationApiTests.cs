@@ -13,7 +13,7 @@ public sealed class TrainingPolicyReconciliationApiTests
 {
     private const string Base = "/api/v1/enrollments";
 
-    [Fact]
+    [MonorepoFact]
     public async Task Retained_schema032_browser_runtime_is_owned_by_this_test_run()
     {
         const int apiPort = 5114;
@@ -86,7 +86,7 @@ public sealed class TrainingPolicyReconciliationApiTests
         Assert.True(File.Exists(stopPath), $"Browser host stop marker not received. Manifest: {manifestPath}");
     }
 
-    [Fact]
+    [MonorepoFact]
     public async Task Attached_schema032_browser_runtime_supports_reconciliation_ui_regression()
     {
         // Create the retained database in this run, then attach without reapplying schema or seed.
@@ -434,4 +434,20 @@ public sealed class TrainingPolicyReconciliationApiTests
     private sealed record Rules(int DueDays, int MaxRetakes, int MinAttendancePct);
     private sealed record History(DateOnly DueDate, string State, DateTimeOffset? CompletedAt, int MaxRetakes,
         int MinAttendancePct, string Provenance, string ReconciliationStatus, int Attempts, int Certificates);
+}
+
+/// <summary>
+/// A test that drives the web app in a browser from the team monorepo (backend and frontend side by side,
+/// found by its <c>.gitmodules</c> and <c>backend</c> folder). In the backend repository alone, such as
+/// on CI, there is no frontend to drive, so the test is reported as skipped instead of failing.
+/// </summary>
+internal sealed class MonorepoFactAttribute : FactAttribute
+{
+    public MonorepoFactAttribute()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null && (!File.Exists(Path.Combine(dir.FullName, ".gitmodules"))
+            || !Directory.Exists(Path.Combine(dir.FullName, "backend")))) dir = dir.Parent;
+        if (dir is null) Skip = "Needs the team monorepo (backend + frontend); not available in the backend repository alone.";
+    }
 }
