@@ -1443,6 +1443,7 @@ internal static class SeedCourseAndOperationsData
                 {
                     if (!recipes.TryGetValue(code, out var recipe)) continue;
                     if (!launchMap.TryGetValue((branch.Id, recipe.Id), out var launch) || !launch.IsLive) continue;
+                    if (launch.LiveSince is { } liveSince && tradingDate < TradingCalendar.DateOf(liveSince)) continue;
                     if (existingSalesKeys.Contains((branch.Id, recipe.Id, tradingDate))) continue;
 
                     var baseCups = baseDailyDemand.GetValueOrDefault(code, 40);
