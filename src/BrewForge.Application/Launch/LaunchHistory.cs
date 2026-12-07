@@ -24,16 +24,21 @@ public sealed class LaunchHistory(IBrewForgeDbContext db)
 
         var entries = await db.AuditLogs.AsNoTracking()
             .Where(a => a.EntityType == AuditEntities.BranchLaunchStatus && launchStatusIds.Contains(a.EntityId)
-                        && (a.Action == AuditActions.MoveVersion || a.Action == AuditActions.Withdraw))
+                        && (a.Action == AuditActions.MoveVersion || a.Action == AuditActions.Withdraw
+                            || a.Action == AuditActions.Suspend || a.Action == AuditActions.Resume))
             .Select(a => new { a.EntityId, a.Action, a.CreatedAt, a.PayloadJson })
             .ToListAsync(cancellationToken);
 
         return entries.GroupBy(entry => entry.EntityId).ToDictionary(group => group.Key,
             group => (IReadOnlyCollection<LaunchChange>)
             [
-                .. group.Select(entry => entry.Action == AuditActions.Withdraw
-                    ? new LaunchChange(LaunchChangeKind.Withdrawn, entry.CreatedAt)
-                    : new LaunchChange(LaunchChangeKind.VersionMoved, entry.CreatedAt, PreviousVersionOf(entry.PayloadJson))),
+                .. group.Select(entry => entry.Action switch
+                {
+                    AuditActions.Withdraw => new LaunchChange(LaunchChangeKind.Withdrawn, entry.CreatedAt),
+                    AuditActions.Suspend => new LaunchChange(LaunchChangeKind.Suspended, entry.CreatedAt),
+                    AuditActions.Resume => new LaunchChange(LaunchChangeKind.Resumed, entry.CreatedAt),
+                    _ => new LaunchChange(LaunchChangeKind.VersionMoved, entry.CreatedAt, PreviousVersionOf(entry.PayloadJson)),
+                }),
             ]);
     }
 
@@ -44,6 +49,16 @@ public sealed class LaunchHistory(IBrewForgeDbContext db)
     public void RecordWithdrawal(BranchLaunchStatus launch) =>
         db.Audit(AuditEntities.BranchLaunchStatus, () => launch.Id, AuditActions.Withdraw,
             new { launch.BranchId, launch.RecipeId, launch.RecipeVersionId });
+
+    /// <summary>LIVE to SUSPENDED after a failed critical audit item (BR-46).</summary>
+    public void RecordSuspension(BranchLaunchStatus launch, long branchAuditId) =>
+        db.Audit(AuditEntities.BranchLaunchStatus, () => launch.Id, AuditActions.Suspend,
+            new { launch.BranchId, launch.RecipeId, launch.RecipeVersionId, branchAuditId, rule = "BR-46" });
+
+    /// <summary>SUSPENDED to LIVE once the corrective action closed (BR-46).</summary>
+    public void RecordResumption(BranchLaunchStatus launch, long correctiveActionId) =>
+        db.Audit(AuditEntities.BranchLaunchStatus, () => launch.Id, AuditActions.Resume,
+            new { launch.BranchId, launch.RecipeId, launch.RecipeVersionId, correctiveActionId, rule = "BR-46" });
 
     public void RecordVersionMove(BranchLaunchStatus launch, long? fromVersionId) =>
         db.Audit(AuditEntities.BranchLaunchStatus, () => launch.Id, AuditActions.MoveVersion,

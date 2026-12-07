@@ -80,10 +80,45 @@ public static class PilotScenario
         return await (await manager.PostAsync($"{Pilots}/{pilotId}/start", null)).ShouldBeAsync(HttpStatusCode.OK);
     }
 
+    /// <summary>
+    /// The launch gate, the way the chain runs it: the manager of the branch confirms it is ready (BR-45), then
+    /// the R&amp;D manager opens the sale. A refused confirmation is left to the gate to report (BR-23).
+    /// </summary>
     public static async Task<HttpResponseMessage> GoLiveAsync(this BrewForgeApiFactory factory, long pilotId, long branchId)
     {
+        await factory.ConfirmReadinessIfManagedAsync(pilotId, branchId);
         using var manager = await factory.ClientForAsync(TestUsers.RdManager);
         return await manager.PostAsync($"{Pilots}/{pilotId}/branches/{branchId}/go-live", null);
+    }
+
+    /// <summary>The seeded branch managers, by branch code.</summary>
+    public static readonly IReadOnlyDictionary<string, string> BranchManagers = new Dictionary<string, string>
+    {
+        ["B01"] = TestUsers.BranchManager,
+        ["B02"] = TestUsers.BranchManagerB02,
+    };
+
+    /// <summary>
+    /// BR-45: the manager of the branch confirms readiness for the pilot's drink. A branch without a manager
+    /// has nobody to confirm and needs no confirmation. Returns the response, or null when there is no manager.
+    /// </summary>
+    public static async Task<HttpResponseMessage?> ConfirmReadinessIfManagedAsync(this BrewForgeApiFactory factory,
+        long pilotId, long branchId)
+    {
+        var (code, launchId) = await factory.WithDbAsync(async db =>
+        {
+            var pilot = await db.PilotPrograms.IgnoreQueryFilters().SingleAsync(p => p.Id == pilotId);
+            var recipeId = await db.RecipeVersions.IgnoreQueryFilters().Where(v => v.Id == pilot.RecipeVersionId)
+                .Select(v => v.RecipeId).SingleAsync();
+            var branchCode = await db.Branches.IgnoreQueryFilters().Where(b => b.Id == branchId)
+                .Select(b => b.BranchCode).SingleAsync();
+            var launch = await db.BranchLaunchStatuses.IgnoreQueryFilters()
+                .Where(l => l.BranchId == branchId && l.RecipeId == recipeId).Select(l => (long?)l.Id).SingleOrDefaultAsync();
+            return (branchCode, launch);
+        });
+        if (launchId is null || !BranchManagers.TryGetValue(code, out var username)) return null;
+        using var branchManager = await factory.ClientForAsync(username);
+        return await branchManager.PostAsync($"{LaunchStatuses}/{launchId}/confirm-readiness", null);
     }
 
     public static async Task<JsonElement> EvaluationAsync(this BrewForgeApiFactory factory, long pilotId)

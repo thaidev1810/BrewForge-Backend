@@ -26,9 +26,10 @@ public sealed class SchemaMappingTests(BrewForgeApiFactory factory)
         // The 34 tables and 62 foreign keys of the developer pack; the practical video with its three
         // foreign keys (002); notifications and push subscriptions with one each (003); categories and branch
         // audits with 7 foreign keys over four tables (004); products, question bank, practical schedule and
-        // settings with 8 over four more (005); exam sessions with 3 (006); lesson media with 2 (007).
+        // settings with 8 over four more (005); exam sessions with 3 (006); lesson media with 2 (007);
+        // branch readiness confirmation with 1 foreign key (009, G-13).
         Assert.Equal(47, tables);
-        Assert.Equal(87, foreignKeys);
+        Assert.Equal(88, foreignKeys);
         Assert.Equal(3, triggers);
     }
 

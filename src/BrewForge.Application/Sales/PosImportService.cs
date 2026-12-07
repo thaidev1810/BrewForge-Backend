@@ -108,6 +108,12 @@ public sealed class PosImportService(IBrewForgeDbContext db, IPosFileReader read
                     $"Branch {candidate.BranchCode} was not live on {line.TradingDate:yyyy-MM-dd} for {candidate.RecipeCode}"));
                 continue;
             }
+            catch (DomainException refusal) when (refusal.Rule == "BR-46")
+            {
+                errors.Add(new PosRowError(line.Row, ErrorCodes.ImportBranchNotLive,
+                    $"The sale of {candidate.RecipeCode} was suspended at branch {candidate.BranchCode} on {line.TradingDate:yyyy-MM-dd}"));
+                continue;
+            }
 
             // BR-25 inside the file: a day appears once. Which of two lines is right is not for the import to guess.
             if (!inThisFile.TryAdd(record))

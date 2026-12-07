@@ -1,6 +1,7 @@
 using BrewForge.Application.Abstractions;
 using BrewForge.Application.Common;
 using BrewForge.Domain.Common;
+using BrewForge.Domain.Identity;
 using BrewForge.Domain.Launch;
 using BrewForge.Domain.Recipes;
 using Microsoft.EntityFrameworkCore;
@@ -15,11 +16,41 @@ namespace BrewForge.Application.Launch;
 public sealed record BranchLaunchStatusDto(long Id, long BranchId, string? BranchCode, string? BranchName, long RecipeId,
     string? RecipeCode, string? RecipeName, RecipeOrigin? Origin, long? RecipeVersionId, int? VersionNo,
     LaunchStatus Status, int MinCertifiedStaff, int CertifiedCount, bool CoverageMet, int Shortfall,
-    DateTimeOffset? LiveSince);
+    DateTimeOffset? LiveSince, DateTimeOffset? BranchConfirmedAt = null);
 
 /// <summary>Where each drink stands at each branch (API contract section 10).</summary>
-public sealed class LaunchStatusService(IBrewForgeDbContext db, LaunchHistory history)
+public sealed class LaunchStatusService(IBrewForgeDbContext db, LaunchHistory history, LaunchReadinessService readiness,
+    ICurrentUser currentUser, TimeProvider clock)
 {
+    /// <summary>
+    /// BR-45 (F-15): the branch manager confirms that the branch is ready to sell the drink. The certified staff
+    /// are counted now; a branch below its threshold is refused. Only the manager of that branch confirms.
+    /// </summary>
+    public async Task<BranchLaunchStatusDto> ConfirmReadinessAsync(long id, CancellationToken cancellationToken)
+    {
+        var launch = await db.BranchLaunchStatuses.IgnoreQueryFilters().SingleOrDefaultAsync(l => l.Id == id, cancellationToken)
+                     ?? throw DomainException.NotFound("Launch status", id);
+        if (currentUser.Role != RoleName.BranchManager || currentUser.BranchId != launch.BranchId)
+        {
+            throw DomainException.Forbidden("BR-45", "Only the manager of this branch confirms that it is ready.");
+        }
+        var certified = await readiness.CertifiedCountAsync(launch.BranchId, launch.RecipeVersionId, cancellationToken);
+        var now = clock.GetUtcNow();
+        launch.ConfirmReadiness(currentUser.RequireUserId(), certified, now);
+        db.Audit(AuditEntities.BranchLaunchStatus, () => launch.Id, AuditActions.ConfirmReadiness, new
+        {
+            launch.BranchId, launch.RecipeId, launch.RecipeVersionId, certifiedCount = certified, launch.MinCertifiedStaff,
+            rule = "BR-45",
+        });
+        var drink = await LaunchNotices.DrinkAsync(db, launch.RecipeId, launch.RecipeVersionId, cancellationToken);
+        var branch = await LaunchNotices.BranchAsync(db, launch.BranchId, cancellationToken);
+        LaunchNotices.Tell(db, await LaunchNotices.HoldersOfAsync(db, RoleName.RdManager, cancellationToken),
+            "Branch ready to sell", $"{branch} confirmed it is ready to sell '{drink}' ({certified} certified staff).",
+            now, new { launch.BranchId, launch.RecipeId, launch.RecipeVersionId });
+        await db.SaveChangesAsync(cancellationToken);
+        return (await ToDtosAsync([launch], cancellationToken))[0];
+    }
+
     /// <summary>Coverage per branch and drink. A branch manager sees their own branch.</summary>
     public async Task<IReadOnlyList<BranchLaunchStatusDto>> ListAsync(long? branchId, long? recipeId, string? status,
         CancellationToken cancellationToken)
@@ -33,7 +64,7 @@ public sealed class LaunchStatusService(IBrewForgeDbContext db, LaunchHistory hi
     }
 
     /// <summary>
-    /// LIVE to WITHDRAWN: the drink is discontinued at the branch. Not in the
+    /// LIVE (or SUSPENDED) to WITHDRAWN: the drink is discontinued at the branch. Not in the
     /// contract table; the state model gives the transition to the R&amp;D
     /// Manager. The day is recorded so that sales of the days before it can
     /// still be entered, and none after it (BR-24).
@@ -70,7 +101,8 @@ public sealed class LaunchStatusService(IBrewForgeDbContext db, LaunchHistory hi
                         launch.RecipeId, recipe?.RecipeCode, recipe?.Name, recipe?.Origin, launch.RecipeVersionId,
                         launch.RecipeVersionId is { } versionId && versionNos.TryGetValue(versionId, out var no) ? no : null,
                         launch.Status, launch.MinCertifiedStaff, launch.CertifiedCount, launch.CoverageMet,
-                        Math.Max(0, launch.MinCertifiedStaff - launch.CertifiedCount), launch.LiveSince);
+                        Math.Max(0, launch.MinCertifiedStaff - launch.CertifiedCount), launch.LiveSince,
+                        launch.BranchConfirmedAt);
                 })
                 .OrderBy(row => row.BranchCode).ThenBy(row => row.RecipeCode),
         ];

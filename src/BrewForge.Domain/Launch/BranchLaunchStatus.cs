@@ -8,6 +8,9 @@ public enum LaunchStatus
     Preparing,
     Ready,
     Live,
+
+    /// <summary>LIVE, but the sale is stopped until the corrective action of a failed critical audit item closes (BR-46).</summary>
+    Suspended,
     Withdrawn,
 }
 
@@ -32,7 +35,15 @@ public sealed class BranchLaunchStatus
     public bool CoverageMet { get; private set; }
     public DateTimeOffset? LiveSince { get; private set; }
 
+    /// <summary>When the branch manager confirmed that the branch is ready (BR-45); cleared when readiness is lost.</summary>
+    public DateTimeOffset? BranchConfirmedAt { get; private set; }
+    public long? BranchConfirmedBy { get; private set; }
+
     public bool IsLive => Status == LaunchStatus.Live;
+    public bool IsSuspended => Status == LaunchStatus.Suspended;
+
+    /// <summary>On the branch's menu: LIVE, or LIVE but suspended for now.</summary>
+    public bool IsOnMenu => Status is LaunchStatus.Live or LaunchStatus.Suspended;
 
     /// <summary>A drink is planned for the branch: PREPARING until enough staff are certified.</summary>
     public static BranchLaunchStatus Plan(long branchId, long recipeId, long recipeVersionId, int minCertifiedStaff)
@@ -75,9 +86,10 @@ public sealed class BranchLaunchStatus
     /// </summary>
     public void Replan(long recipeVersionId, int minCertifiedStaff)
     {
-        if (Status == LaunchStatus.Live)
+        if (IsOnMenu)
         {
-            throw DomainException.RuleViolation(StateRule, "A drink that is LIVE at a branch is not planned again.");
+            throw DomainException.RuleViolation(StateRule,
+                $"A drink that is {Status.Code()} at a branch is not planned again.");
         }
         EnsureThreshold(minCertifiedStaff);
         RecipeVersionId = recipeVersionId;
@@ -86,6 +98,7 @@ public sealed class BranchLaunchStatus
         CertifiedCount = 0;
         CoverageMet = false;
         LiveSince = null;
+        ClearConfirmation();
     }
 
     /// <summary>
@@ -100,7 +113,34 @@ public sealed class BranchLaunchStatus
         CertifiedCount = Math.Max(0, certifiedCount);
         CoverageMet = CertifiedCount >= MinCertifiedStaff;
         if (Status == LaunchStatus.Preparing && CoverageMet) Status = LaunchStatus.Ready;
-        else if (Status == LaunchStatus.Ready && !CoverageMet) Status = LaunchStatus.Preparing;
+        else if (Status == LaunchStatus.Ready && !CoverageMet)
+        {
+            Status = LaunchStatus.Preparing;
+            ClearConfirmation();
+        }
+    }
+
+    /// <summary>
+    /// BR-45: the branch manager confirms that the branch is ready to sell the drink. The certified staff are
+    /// counted by the caller at this moment; a branch below its threshold cannot confirm. The confirmation
+    /// holds while the branch stays READY and is cleared when it falls back or the drink is planned again.
+    /// </summary>
+    public void ConfirmReadiness(long confirmedBy, int certifiedCount, DateTimeOffset now)
+    {
+        if (Status is not (LaunchStatus.Preparing or LaunchStatus.Ready))
+        {
+            throw DomainException.RuleViolation(StateRule,
+                $"Readiness is confirmed before the drink opens; this one is {Status.Code()}.");
+        }
+        RecomputeCoverage(certifiedCount);
+        if (!CoverageMet)
+        {
+            throw DomainException.RuleViolation("BR-45",
+                $"The branch cannot confirm readiness: {CertifiedCount} of the {MinCertifiedStaff} certified staff it needs.",
+                details: new ErrorDetail("certifiedCount", $"{CertifiedCount} is below {MinCertifiedStaff}"));
+        }
+        BranchConfirmedAt = now.ToUniversalTime();
+        BranchConfirmedBy = confirmedBy;
     }
 
     /// <summary>
@@ -112,9 +152,12 @@ public sealed class BranchLaunchStatus
     /// nobody there is certified on. Returns the version sold until now, when
     /// the branch moved from one.
     /// </summary>
-    public long? OpenForSale(long recipeVersionId, int minCertifiedStaff, int certifiedCount, DateTimeOffset now)
+    /// <param name="confirmationRequired">BR-45: the branch has a manager, who must have confirmed readiness.</param>
+    public long? OpenForSale(long recipeVersionId, int minCertifiedStaff, int certifiedCount, DateTimeOffset now,
+        bool confirmationRequired = false)
     {
         EnsureThreshold(minCertifiedStaff);
+        if (IsSuspended) throw SuspendedNow();
         if (Status == LaunchStatus.Live)
         {
             if (RecipeVersionId == recipeVersionId)
@@ -131,7 +174,7 @@ public sealed class BranchLaunchStatus
 
         if (RecipeVersionId != recipeVersionId || Status == LaunchStatus.Withdrawn) Replan(recipeVersionId, minCertifiedStaff);
         RecomputeCoverage(certifiedCount);
-        GoLive(now);
+        GoLive(now, confirmationRequired);
         return null;
     }
 
@@ -139,7 +182,8 @@ public sealed class BranchLaunchStatus
     /// READY to LIVE. BR-23: a branch may not go from PREPARING straight to
     /// LIVE; the gate is the only path for a drink being launched.
     /// </summary>
-    public void GoLive(DateTimeOffset now)
+    /// <param name="confirmationRequired">BR-45: READY also needs the branch manager's confirmation.</param>
+    public void GoLive(DateTimeOffset now, bool confirmationRequired = false)
     {
         if (Status == LaunchStatus.Preparing) throw NotReady(CertifiedCount, MinCertifiedStaff);
         if (Status != LaunchStatus.Ready)
@@ -147,19 +191,45 @@ public sealed class BranchLaunchStatus
             throw DomainException.RuleViolation(StateRule,
                 $"A drink cannot go from {Status.Code()} to LIVE at a branch.");
         }
+        if (confirmationRequired && BranchConfirmedAt is null)
+        {
+            throw DomainException.RuleViolation("BR-45",
+                "The branch manager has not confirmed that the branch is ready to sell this drink.",
+                details: new ErrorDetail("branchConfirmedAt", "is missing"));
+        }
         Status = LaunchStatus.Live;
         LiveSince = now.ToUniversalTime();
     }
 
-    /// <summary>LIVE to WITHDRAWN: the drink is discontinued at the branch.</summary>
+    /// <summary>LIVE or SUSPENDED to WITHDRAWN: the drink is discontinued at the branch.</summary>
     public void Withdraw()
     {
-        if (Status != LaunchStatus.Live)
+        if (!IsOnMenu)
         {
             throw DomainException.RuleViolation(StateRule,
-                $"Only a LIVE drink can be withdrawn; this one is {Status.Code()}.");
+                $"Only a LIVE or SUSPENDED drink can be withdrawn; this one is {Status.Code()}.");
         }
         Status = LaunchStatus.Withdrawn;
+    }
+
+    /// <summary>LIVE to SUSPENDED (BR-46): a critical item of a branch audit failed; the sale stops.</summary>
+    public void Suspend()
+    {
+        if (!IsLive)
+        {
+            throw DomainException.RuleViolation(StateRule, $"Only a LIVE drink can be suspended; this one is {Status.Code()}.");
+        }
+        Status = LaunchStatus.Suspended;
+    }
+
+    /// <summary>SUSPENDED to LIVE (BR-46): the corrective action closed; the sale resumes.</summary>
+    public void Resume()
+    {
+        if (!IsSuspended)
+        {
+            throw DomainException.RuleViolation(StateRule, $"Only a SUSPENDED drink can be resumed; this one is {Status.Code()}.");
+        }
+        Status = LaunchStatus.Live;
     }
 
     /// <summary>
@@ -187,12 +257,13 @@ public sealed class BranchLaunchStatus
 
         var onSale = Status switch
         {
-            LaunchStatus.Live => tradingDate >= liveFrom,
+            LaunchStatus.Live or LaunchStatus.Suspended => tradingDate >= liveFrom,
             // Without a record of when it was withdrawn, no day can be shown to lie before it.
             LaunchStatus.Withdrawn => tradingDate >= liveFrom && tradingDate <= withdrawnOn,
             _ => false,
         };
         if (!onSale) throw NotLiveOn(tradingDate);
+        if (SuspendedOn(tradingDate, history)) throw SuspendedOnDay(tradingDate);
 
         // A move on day M applies from M on: an earlier day belongs to the version before it.
         var versionThen = history
@@ -209,6 +280,42 @@ public sealed class BranchLaunchStatus
         DomainException.RuleViolation("BR-24",
             $"The drink was not live at this branch on {tradingDate:yyyy-MM-dd}. Sales can only be recorded for a day on which it was on sale there.",
             ErrorCodes.ImportBranchNotLive, new ErrorDetail("tradingDate", "the branch was not live for this drink on that day"));
+
+    /// <summary>
+    /// BR-46: whether the sale was suspended on that trading day. The day a drink is suspended and the day it
+    /// resumes are selling days (part of the day was sold); the days between them are not.
+    /// </summary>
+    private static bool SuspendedOn(DateOnly tradingDate, IReadOnlyCollection<LaunchChange> history)
+    {
+        DateOnly? suspendedOn = null;
+        foreach (var change in history.Where(c => c.Kind is LaunchChangeKind.Suspended or LaunchChangeKind.Resumed)
+                     .OrderBy(c => c.At))
+        {
+            var day = TradingCalendar.DateOf(change.At);
+            if (change.Kind == LaunchChangeKind.Suspended) suspendedOn ??= day;
+            else if (suspendedOn is { } from)
+            {
+                if (tradingDate > from && tradingDate < day) return true;
+                suspendedOn = null;
+            }
+        }
+        return suspendedOn is { } still && tradingDate > still;
+    }
+
+    private static DomainException SuspendedOnDay(DateOnly tradingDate) =>
+        DomainException.RuleViolation("BR-46",
+            $"The sale of this drink was suspended at the branch on {tradingDate:yyyy-MM-dd} after a failed audit. No sale is recorded for that day.",
+            ErrorCodes.ImportBranchNotLive, new ErrorDetail("tradingDate", "the sale was suspended on that day"));
+
+    private static DomainException SuspendedNow() =>
+        DomainException.RuleViolation("BR-46",
+            "The sale of this drink is suspended at the branch until its corrective action closes.");
+
+    private void ClearConfirmation()
+    {
+        BranchConfirmedAt = null;
+        BranchConfirmedBy = null;
+    }
 
     private static DomainException NotReady(int certifiedCount, int minCertifiedStaff) =>
         DomainException.RuleViolation("BR-23",

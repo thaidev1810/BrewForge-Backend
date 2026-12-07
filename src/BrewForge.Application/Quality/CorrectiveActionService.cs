@@ -1,6 +1,7 @@
 using BrewForge.Application.Abstractions;
 using BrewForge.Application.Common;
 using BrewForge.Application.Courses;
+using BrewForge.Application.Launch;
 using BrewForge.Application.Training;
 using BrewForge.Domain.Common;
 using BrewForge.Domain.Identity;
@@ -23,7 +24,7 @@ public sealed record RetrainingRequest(long? CourseId, DateOnly? Deadline);
 /// the actions of its own branch (persistence query filter).
 /// </summary>
 public sealed class CorrectiveActionService(IBrewForgeDbContext db, ICurrentUser currentUser, TimeProvider clock,
-    AssignmentService assignments, CourseService courses)
+    AssignmentService assignments, CourseService courses, LaunchHistory launchHistory)
 {
     private static readonly SortMap<CorrectiveAction> Sorting = new SortMap<CorrectiveAction>("createdAt,desc", a => a.Id)
         .Add("id", a => a.Id)
@@ -65,7 +66,42 @@ public sealed class CorrectiveActionService(IBrewForgeDbContext db, ICurrentUser
         action.Close(currentUser.RequireUserId(), clock.GetUtcNow(), request.Note);
         db.Audit(AuditEntities.CorrectiveAction, () => action.Id, AuditActions.Close, new { request.Note });
         await db.SaveChangesAsync(cancellationToken);
+        await ResumeSaleAsync(action, cancellationToken);
         return await ToDtoAsync(action, cancellationToken);
+    }
+
+    /// <summary>
+    /// BR-46 (F-16): the sale suspended by the failed audit of this action resumes once the action is closed,
+    /// unless another open action at the same branch for the same drink still holds it.
+    /// </summary>
+    private async Task ResumeSaleAsync(CorrectiveAction action, CancellationToken cancellationToken)
+    {
+        var audited = await db.BranchAudits.AsNoTracking().Where(a => a.Id == action.BranchAuditId)
+            .Select(a => new { a.BranchId, a.RecipeVersionId }).SingleAsync(cancellationToken);
+        var recipeId = await db.RecipeVersions.IgnoreQueryFilters().Where(v => v.Id == audited.RecipeVersionId)
+            .Select(v => v.RecipeId).SingleAsync(cancellationToken);
+        var launch = await db.BranchLaunchStatuses.IgnoreQueryFilters()
+            .SingleOrDefaultAsync(l => l.BranchId == audited.BranchId && l.RecipeId == recipeId, cancellationToken);
+        if (launch is not { IsSuspended: true }) return;
+
+        var stillHeld = await (
+                from other in db.CorrectiveActions.IgnoreQueryFilters()
+                join audit in db.BranchAudits.IgnoreQueryFilters() on other.BranchAuditId equals audit.Id
+                join version in db.RecipeVersions.IgnoreQueryFilters() on audit.RecipeVersionId equals version.Id
+                where other.Id != action.Id && other.BranchId == audited.BranchId
+                      && other.Status != CorrectiveActionStatus.Closed && version.RecipeId == recipeId
+                select other.Id)
+            .AnyAsync(cancellationToken);
+        if (stillHeld) return;
+
+        var now = clock.GetUtcNow();
+        launch.Resume();
+        launchHistory.RecordResumption(launch, action.Id);
+        var drink = await LaunchNotices.DrinkAsync(db, recipeId, launch.RecipeVersionId, cancellationToken);
+        LaunchNotices.Tell(db, await LaunchNotices.BranchManagersOfAsync(db, launch.BranchId, cancellationToken),
+            "Sale resumed", $"'{drink}' is on sale again at your branch: the corrective action was closed.",
+            now, new { launch.BranchId, recipeId, launch.RecipeVersionId, correctiveActionId = action.Id });
+        await db.SaveChangesAsync(cancellationToken);
     }
 
     /// <summary>

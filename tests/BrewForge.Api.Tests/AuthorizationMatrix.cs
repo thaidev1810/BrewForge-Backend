@@ -253,11 +253,14 @@ public static class AuthorizationMatrix
         new("GET", "/pilots/{id}/readiness", Manager),
         new("POST", "/pilots/{id}/start", Manager),
         new("POST", "/pilots/{id}/cancel", Manager),
-        new("POST", "/pilots/{id}/branches/{branchId}/go-live", Manager),
+        // F-16: the branch manager opens the sale at their own branch (403 elsewhere, checked in the service).
+        new("POST", "/pilots/{id}/branches/{branchId}/go-live", [RoleName.RdManager, RoleName.BranchManager]),
         new("GET", "/pilots/{id}/evaluation", Manager),
         new("POST", "/pilots/{id}/decision", Manager),
         new("GET", "/branch-launch-status", [RoleName.RdManager, RoleName.BranchManager]),
         new("POST", "/branch-launch-status/{id}/withdraw", Manager),
+        // BR-45 (F-15): the branch manager confirms that their branch is ready.
+        new("POST", "/branch-launch-status/{id}/confirm-readiness", [RoleName.BranchManager]),
 
         // 11. Change propagation
         new("POST", "/impact-analysis", Manager),

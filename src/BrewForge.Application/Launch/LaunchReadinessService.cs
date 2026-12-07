@@ -83,7 +83,7 @@ public sealed class LaunchReadinessService(IBrewForgeDbContext db, LaunchHistory
             launch = BranchLaunchStatus.Plan(branchId, recipeId, recipeVersionId, minCertifiedStaff);
             db.BranchLaunchStatuses.Add(launch);
         }
-        else if (!launch.IsLive)
+        else if (!launch.IsOnMenu)
         {
             launch.Replan(recipeVersionId, minCertifiedStaff);
         }

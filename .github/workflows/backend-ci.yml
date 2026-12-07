@@ -1,0 +1,71 @@
+# RF-02 (Review 2): build and run the whole test suite on every push and pull request,
+# against a real PostgreSQL 16 like the local docker-compose database.
+name: Backend CI
+
+on:
+  push:
+    branches: [main, 'feat/**', 'fix/**']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: backend-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: brewforge
+          POSTGRES_PASSWORD: brewforge
+          POSTGRES_DB: brewforge
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U brewforge -d brewforge"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 20
+
+    env:
+      DOTNET_NOLOGO: true
+      DOTNET_CLI_TELEMETRY_OPTOUT: true
+      # The API tests create and drop their own database on this server (BrewForgeApiFactory).
+      BREWFORGE_TEST_DB: Host=localhost;Port=5432;Username=brewforge;Password=brewforge
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Restore
+        run: dotnet restore BrewForge.slnx
+
+      - name: Build
+        run: dotnet build BrewForge.slnx -c Release --no-restore
+
+      - name: Unit tests (Domain)
+        run: >-
+          dotnet test tests/BrewForge.Domain.Tests -c Release --no-build
+          --logger "trx;LogFileName=domain.trx" --results-directory TestResults
+
+      - name: Integration tests (API + PostgreSQL)
+        run: >-
+          dotnet test tests/BrewForge.Api.Tests -c Release --no-build
+          --logger "trx;LogFileName=api.trx" --results-directory TestResults
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results
+          path: TestResults/*.trx
+          retention-days: 14
