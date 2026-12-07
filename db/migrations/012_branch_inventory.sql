@@ -55,7 +55,7 @@ CREATE TABLE IF NOT EXISTS stock_command (
 -- Explicit marker: old stock lacks confirmed location/lot/expiry. It is never sellable.
 INSERT INTO stock_lot(branch_id,ingredient_id,lot_code,expires_on,received_on,location,quantity,created_by,updated_at)
 SELECT DISTINCT ON (branch_id,ingredient_id) branch_id,ingredient_id,'LEGACY-COUNT-'||id,NULL,counted_on,'REVIEW',quantity,recorded_by,created_at
-FROM stock_count c WHERE NOT EXISTS (SELECT 1 FROM schema_script_log WHERE name='024_branch_inventory.sql') AND NOT EXISTS (SELECT 1 FROM stock_lot l WHERE l.branch_id=c.branch_id AND l.ingredient_id=c.ingredient_id AND l.location='REVIEW') ORDER BY branch_id,ingredient_id,counted_on DESC,id DESC;
+FROM stock_count c WHERE NOT EXISTS (SELECT 1 FROM stock_lot l WHERE l.branch_id=c.branch_id AND l.ingredient_id=c.ingredient_id AND l.location='REVIEW') ORDER BY branch_id,ingredient_id,counted_on DESC,id DESC;
 
 CREATE OR REPLACE FUNCTION stock_in_base(q numeric, source text, target text) RETURNS numeric LANGUAGE sql IMMUTABLE AS $$
  SELECT CASE WHEN lower(source)=lower(target) THEN q
