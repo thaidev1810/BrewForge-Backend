@@ -101,6 +101,9 @@ public static class AuditActions
     /// the message is recorded here, against the user it is for.
     /// </summary>
     public const string Notify = "NOTIFY";
+    public const string AcceptFeedback = "ACCEPT_FEEDBACK";
+    public const string RejectFeedback = "REJECT_FEEDBACK";
+    public const string AddressFeedback = "ADDRESS_FEEDBACK";
 }
 
 /// <summary>The values written to <c>audit_log.entity_type</c>.</summary>
@@ -118,6 +121,9 @@ public static class AuditEntities
     public const string TrainingRegulation = "TrainingRegulation";
     public const string TrainingClass = "TrainingClass";
     public const string TrainingSession = "TrainingSession";
+    public const string StockReceipt = "StockReceipt";
+    public const string StockCount = "StockCount";
+    public const string RecipeFeedback = "RecipeFeedback";
     public const string Enrollment = "Enrollment";
     public const string Attendance = "Attendance";
     public const string Certificate = "Certificate";

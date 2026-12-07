@@ -6,6 +6,7 @@ using BrewForge.Domain.Common;
 using BrewForge.Domain.Courses;
 using BrewForge.Domain.Identity;
 using BrewForge.Domain.Impact;
+using BrewForge.Domain.Inventory;
 using BrewForge.Domain.Launch;
 using BrewForge.Domain.MasterData;
 using BrewForge.Domain.Notifications;
@@ -63,12 +64,30 @@ public sealed class BrewForgeDbContext(DbContextOptions<BrewForgeDbContext> opti
     public DbSet<PushSubscription> PushSubscriptions => Set<PushSubscription>();
     public DbSet<BranchAudit> BranchAudits => Set<BranchAudit>();
     public DbSet<CorrectiveAction> CorrectiveActions => Set<CorrectiveAction>();
+    public DbSet<RecipeFeedback> RecipeFeedback => Set<RecipeFeedback>();
+    public DbSet<WorkshopRequirement> WorkshopRequirements => Set<WorkshopRequirement>();
+    public DbSet<WorkshopEnrollmentRequirement> WorkshopEnrollmentRequirements => Set<WorkshopEnrollmentRequirement>();
+    public DbSet<WorkshopSession> WorkshopSessions => Set<WorkshopSession>();
+    public DbSet<WorkshopParticipant> WorkshopParticipants => Set<WorkshopParticipant>();
+    public DbSet<WorkshopTeachingScope> WorkshopTeachingScopes => Set<WorkshopTeachingScope>();
+    public DbSet<WorkshopUsage> WorkshopUsages => Set<WorkshopUsage>();
+    public DbSet<StockLot> StockLots => Set<StockLot>();
+    public DbSet<StockEntry> StockEntries => Set<StockEntry>();
+    public DbSet<SalesStockBasis> SalesStockBases => Set<SalesStockBasis>();
+    public DbSet<BranchAsset> BranchAssets => Set<BranchAsset>();
+    public DbSet<ServiceHold> ServiceHolds => Set<ServiceHold>();
+    public DbSet<StockTransfer> StockTransfers => Set<StockTransfer>();
+    public DbSet<StockCommand> StockCommands => Set<StockCommand>();
+    public DbSet<StockReceipt> StockReceipts => Set<StockReceipt>();
+    public DbSet<StockCount> StockCounts => Set<StockCount>();
 
     /// <summary>
     /// Read by the query filters below. A member of the context, not a
     /// captured value, so it is evaluated for every query of every request.
     /// </summary>
     private long? BranchScope => currentUser.RestrictedToBranchId;
+    private bool CallerIsTrainer => currentUser.Role == RoleName.Trainer;
+    private long? CallerUserId => currentUser.UserId;
 
     public void Audit(string entityType, Func<long> entityId, string action, object? payload = null,
         long? actorUserId = null) =>
@@ -321,6 +340,35 @@ public sealed class BrewForgeDbContext(DbContextOptions<BrewForgeDbContext> opti
             launch.HasQueryFilter(l => BranchScope == null || l.BranchId == BranchScope);
         });
 
+        modelBuilder.Entity<RecipeFeedback>();
+        modelBuilder.Entity<WorkshopRequirement>();
+        modelBuilder.Entity<WorkshopEnrollmentRequirement>();
+        modelBuilder.Entity<WorkshopParticipant>();
+        modelBuilder.Entity<WorkshopTeachingScope>();
+        modelBuilder.Entity<WorkshopUsage>().Property(x => x.Quantity).HasPrecision(14, 3);
+        modelBuilder.Entity<WorkshopSession>().HasQueryFilter(x => BranchScope == null || x.BranchId == BranchScope || (CallerIsTrainer && x.TrainerId == CallerUserId));
+        modelBuilder.Entity<StockLot>().Property(x => x.Quantity).HasPrecision(14, 3);
+        modelBuilder.Entity<StockEntry>().Property(x => x.Quantity).HasPrecision(14, 3);
+        modelBuilder.Entity<SalesStockBasis>().Property(x => x.PerCup).HasPrecision(14, 3);
+        modelBuilder.Entity<StockTransfer>().Property(x => x.Quantity).HasPrecision(14, 3);
+        modelBuilder.Entity<StockTransfer>().Property(x => x.Received).HasPrecision(14, 3);
+        modelBuilder.Entity<StockLot>().HasQueryFilter(x => BranchScope == null || x.BranchId == BranchScope);
+        modelBuilder.Entity<StockEntry>().HasQueryFilter(x => BranchScope == null || x.BranchId == BranchScope);
+        modelBuilder.Entity<BranchAsset>().HasQueryFilter(x => BranchScope == null || x.BranchId == BranchScope);
+        modelBuilder.Entity<ServiceHold>().HasQueryFilter(x => BranchScope == null || x.BranchId == BranchScope);
+        modelBuilder.Entity<StockTransfer>().HasQueryFilter(x => BranchScope == null || x.SourceBranchId == BranchScope || x.DestinationBranchId == BranchScope);
+        modelBuilder.Entity<StockCommand>().HasQueryFilter(x => BranchScope == null || x.BranchId == BranchScope);
+        modelBuilder.Entity<StockReceipt>(receipt =>
+        {
+            receipt.Property(r => r.Quantity).HasPrecision(14, 3);
+            receipt.HasQueryFilter(r => BranchScope == null || r.BranchId == BranchScope);
+        });
+        modelBuilder.Entity<StockCount>(count =>
+        {
+            count.Property(c => c.Quantity).HasPrecision(14, 3);
+            count.HasQueryFilter(c => BranchScope == null || c.BranchId == BranchScope);
+        });
+
         // A store-level caller sees the pilots its branch takes part in, and of those its own branch only.
         modelBuilder.Entity<PilotProgram>(pilot =>
         {
@@ -500,6 +548,9 @@ public sealed class BrewForgeDbContext(DbContextOptions<BrewForgeDbContext> opti
                 entry.State != EntityState.Unchanged && sealedStepIds.Contains(entry.Entity.StepId));
         if (childChanged) throw ReleasedVersionIsImmutable();
     }
+
+    public Task AdvisoryLockAsync(string key, CancellationToken cancellationToken = default) =>
+        Database.ExecuteSqlInterpolatedAsync($"SELECT pg_advisory_xact_lock(hashtext({key}))", cancellationToken);
 
     private static DomainException ReleasedVersionIsImmutable() =>
         DomainException.RuleViolation("BR-01",

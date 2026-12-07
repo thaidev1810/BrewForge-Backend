@@ -2,6 +2,7 @@ using BrewForge.Domain.Audit;
 using BrewForge.Domain.Courses;
 using BrewForge.Domain.Identity;
 using BrewForge.Domain.Impact;
+using BrewForge.Domain.Inventory;
 using BrewForge.Domain.Launch;
 using BrewForge.Domain.MasterData;
 using BrewForge.Domain.Notifications;
@@ -67,6 +68,23 @@ public interface IBrewForgeDbContext
     DbSet<BranchAudit> BranchAudits { get; }
     DbSet<CorrectiveAction> CorrectiveActions { get; }
 
+    DbSet<RecipeFeedback> RecipeFeedback { get; }
+    DbSet<WorkshopRequirement> WorkshopRequirements { get; }
+    DbSet<WorkshopEnrollmentRequirement> WorkshopEnrollmentRequirements { get; }
+    DbSet<WorkshopSession> WorkshopSessions { get; }
+    DbSet<WorkshopParticipant> WorkshopParticipants { get; }
+    DbSet<WorkshopTeachingScope> WorkshopTeachingScopes { get; }
+    DbSet<WorkshopUsage> WorkshopUsages { get; }
+    DbSet<StockLot> StockLots { get; }
+    DbSet<StockEntry> StockEntries { get; }
+    DbSet<SalesStockBasis> SalesStockBases { get; }
+    DbSet<BranchAsset> BranchAssets { get; }
+    DbSet<ServiceHold> ServiceHolds { get; }
+    DbSet<StockTransfer> StockTransfers { get; }
+    DbSet<StockCommand> StockCommands { get; }
+    DbSet<StockReceipt> StockReceipts { get; }
+    DbSet<StockCount> StockCounts { get; }
+
     /// <summary>
     /// Queues an audit entry that is written in the same transaction as the
     /// next <see cref="SaveChangesAsync"/>. The entity id is read after the
@@ -86,4 +104,5 @@ public interface IBrewForgeDbContext
     /// Needed where the order of two changes matters to a database constraint.
     /// </summary>
     Task<T> InTransactionAsync<T>(Func<Task<T>> work, CancellationToken cancellationToken = default);
+    Task AdvisoryLockAsync(string key, CancellationToken cancellationToken = default);
 }

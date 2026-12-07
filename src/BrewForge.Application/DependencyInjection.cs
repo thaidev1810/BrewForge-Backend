@@ -4,6 +4,7 @@ using BrewForge.Application.Courses;
 using BrewForge.Application.Dashboards;
 using BrewForge.Application.Impact;
 using BrewForge.Application.Intelligence;
+using BrewForge.Application.Inventory;
 using BrewForge.Application.Launch;
 using BrewForge.Application.MasterData;
 using BrewForge.Application.Notifications;
@@ -68,6 +69,10 @@ public static class DependencyInjection
         services.AddScoped<DashboardService>();
         services.AddScoped<IntelligenceService>();
         services.AddScoped<Trends.TrendService>();
+        services.AddScoped<RecipeFeedbackService>();
+        services.AddScoped<StockService>();
+        services.AddScoped<BranchInventoryService>();
+        services.AddScoped<WorkshopService>();
         return services;
     }
 }
