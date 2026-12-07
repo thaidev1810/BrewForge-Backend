@@ -27,6 +27,21 @@ public sealed class TrendService(
     [
         "trà", "cà phê", "cafe", "coffee", "tea", "matcha", "trà sữa", "đồ uống", "nước uống", "latte",
         "phê la", "highlands", "starbucks", "katinat", "cộng cà phê", "bubble tea", "cold brew", "sinh tố",
+        "espresso", "americano", "cappuccino", "bạc xỉu", "ô long", "oolong", "trà đào", "trà vải",
+        "trà chanh", "trân châu", "kem muối", "cà phê muối", "sữa tươi", "đá xay", "milk tea",
+    ];
+
+    /// <summary>Generic seasonal/descriptive words that should NOT classify a non-F&B headline as a drink trend.</summary>
+    private static readonly HashSet<string> NonSpecificWords = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "hoa", "tết", "xuân", "hè", "thu", "đông", "nóng", "ấm", "mát", "khói", "giải nhiệt", "đỏ", "quà tết", "lạnh",
+    };
+
+    /// <summary>Sports/entertainment noise terms that should never appear in drink-related trends.</summary>
+    private static readonly string[] NoiseWords =
+    [
+        "đấu với", "bóng đá", "trận đấu", "nhận định bóng đá", "phim", "u17", "u23", "world cup",
+        "ngoại hạng", "la liga", "serie a", "bundesliga", "champions league", "tỷ số", "ghi bàn", "hlv",
     ];
 
     public async Task<TrendOverviewDto> GetOverviewAsync(DateOnly? date, string? season,
@@ -160,15 +175,17 @@ public sealed class TrendService(
     private async Task<ExternalTrendsDto> ExternalAsync(CancellationToken cancellationToken)
     {
         var batch = await feed.GetAsync(cancellationToken);
-        var vocabulary = RecipeIdeas.All.SelectMany(i => i.Keywords).Concat(DrinkWords)
-            .Concat(SeasonCalendar.All.SelectMany(s => s.Keywords))
+        var vocabulary = RecipeIdeas.All.SelectMany(i => i.Keywords)
+            .Where(w => !NonSpecificWords.Contains(w.Trim()))
+            .Concat(DrinkWords)
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
 
         var items = batch.Items.DistinctBy(item => Normalize(item.Title)).Select(item =>
         {
             var text = string.Join(" ", [item.Title, .. item.RelatedHeadlines]);
-            var matched = vocabulary.Where(word => Mentions(text, word)).ToList();
+            var isNoise = NoiseWords.Any(nw => Mentions(text, nw));
+            var matched = isNoise ? new List<string>() : vocabulary.Where(word => Mentions(text, word)).ToList();
             return new ExternalTrendDto(item.Title, item.Source, item.ApproxTraffic, item.PublishedAt, item.Link,
                 matched, [.. item.RelatedHeadlines.Take(3)]);
         }).ToList();
