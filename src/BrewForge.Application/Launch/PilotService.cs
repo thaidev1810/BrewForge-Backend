@@ -2,6 +2,7 @@ using System.Text.Json;
 using BrewForge.Application.Abstractions;
 using BrewForge.Application.Common;
 using BrewForge.Domain.Common;
+using BrewForge.Domain.Identity;
 using BrewForge.Domain.Launch;
 using BrewForge.Domain.MasterData;
 using BrewForge.Domain.Sales;
