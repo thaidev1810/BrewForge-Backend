@@ -73,11 +73,6 @@ BEGIN
  PERFORM pg_advisory_xact_lock(hashtextextended('branch-stock:'||NEW.branch_id,0));
  prior_cups := CASE WHEN TG_OP='INSERT' THEN 0 ELSE OLD.cups_sold END;
  delta := NEW.cups_sold-prior_cups;
- IF delta<>0 AND EXISTS (SELECT 1 FROM recipe_variant WHERE recipe_version_id=NEW.recipe_version_id) THEN
-   INSERT INTO stock_entry(branch_id,ingredient_id,sales_record_id,quantity,reason,reference,recorded_by,created_at,business_date)
-   SELECT NEW.branch_id,si.ingredient_id,NEW.id,0,'VARIANT_MIX_REVIEW','BASE_PORTION_ESTIMATE; SOP:'||NEW.recipe_version_id||'; reconcile actual size mix',NEW.recorded_by,NEW.recorded_at,NEW.trading_date
-   FROM recipe_step rs JOIN step_ingredient si ON si.step_id=rs.id WHERE rs.recipe_version_id=NEW.recipe_version_id GROUP BY si.ingredient_id;
- END IF;
  IF delta<>0 AND EXISTS (
    SELECT 1 FROM audit_log a JOIN branch_launch_status l ON l.id=a.entity_id
    WHERE a.entity_type='BranchLaunchStatus' AND a.action='MOVE_VERSION'
