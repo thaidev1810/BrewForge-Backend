@@ -30,7 +30,9 @@ public static class NotificationExtensions
         }
 
         db.Audit(AuditEntities.User, () => userId, AuditActions.Notify, payload);
-        db.Notifications.Add(new Notification(userId, subject, message, now));
+        var (category, severity) = NotificationCatalog.Classify(subject);
+        var (targetType, targetId) = NotificationCatalog.TargetOf(payload);
+        db.Notifications.Add(new Notification(userId, subject, message, now, category, severity, targetType, targetId));
     }
 }
 
@@ -45,7 +47,15 @@ public sealed record PushSubscriptionDto(long Id, string Endpoint, DateTimeOffse
 public sealed record PushConfigDto(bool Enabled, string? PublicKey);
 
 public sealed record MyNotificationDto(long Id, string Subject, string Message, DeliveryStatus EmailStatus,
-    DeliveryStatus PushStatus, DateTimeOffset CreatedAt, DateTimeOffset? ProcessedAt);
+    DeliveryStatus PushStatus, DateTimeOffset CreatedAt, DateTimeOffset? ProcessedAt,
+    NotificationCategory Category = NotificationCategory.Info, NotificationSeverity Severity = NotificationSeverity.Info,
+    DateTimeOffset? ReadAt = null, string? DeepLink = null, string? TargetType = null, long? TargetId = null);
+
+/// <summary>How many of the caller's notifications are unread, and the newest id, for the bell badge.</summary>
+public sealed record NotificationCountDto(int Unread, long LatestId);
+
+/// <summary>What the live stream of the caller's notifications sends: new items and the unread count.</summary>
+public sealed record NotificationStreamUpdate(IReadOnlyList<MyNotificationDto> Items, int Unread, long LatestId);
 
 /// <summary>How many notifications one run of the dispatcher handled.</summary>
 public sealed record DispatchResult(int Processed, int Emails, int Pushes);
@@ -59,6 +69,9 @@ public sealed class NotificationService(IBrewForgeDbContext db, IEmailSender ema
 {
     private const int BatchSize = 50;
 
+    /// <summary>How long a run may hold a claimed batch. A run that dies leaves it to the next run after this.</summary>
+    private static readonly TimeSpan ClaimLease = TimeSpan.FromMinutes(5);
+
     private static readonly JsonSerializerOptions Web = new(JsonSerializerDefaults.Web);
 
     public PushConfigDto PushConfig() => new(push.IsConfigured, push.PublicKey);
@@ -68,14 +81,69 @@ public sealed class NotificationService(IBrewForgeDbContext db, IEmailSender ema
         .Add("createdAt", n => n.CreatedAt);
 
     public async Task<PagedResult<MyNotificationDto>> MyNotificationsAsync(PageQuery paging,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, bool unreadOnly = false)
     {
         var userId = currentUser.RequireUserId();
         var query = db.Notifications.AsNoTracking().Where(n => n.UserId == userId);
-        return await query.ToPagedAsync(paging, NotificationSorting,
+        if (unreadOnly) query = query.Where(n => n.ReadAt == null);
+        var page = await query.ToPagedAsync(paging, NotificationSorting,
             n => new MyNotificationDto(n.Id, n.Subject, n.Message, n.EmailStatus, n.PushStatus, n.CreatedAt,
-                n.ProcessedAt),
+                n.ProcessedAt, n.Category, n.Severity, n.ReadAt, null, n.TargetType, n.TargetId),
             cancellationToken);
+        return page with { Items = [.. page.Items.Select(WithLink)] };
+    }
+
+    private MyNotificationDto WithLink(MyNotificationDto n) =>
+        n with { DeepLink = NotificationCatalog.DeepLink(currentUser.Role, n.Category, n.TargetType, n.TargetId) };
+
+    public async Task<NotificationCountDto> CountAsync(CancellationToken cancellationToken)
+    {
+        var userId = currentUser.RequireUserId();
+        var unread = await db.Notifications.CountAsync(n => n.UserId == userId && n.ReadAt == null, cancellationToken);
+        var latest = await db.Notifications.Where(n => n.UserId == userId).MaxAsync(n => (long?)n.Id, cancellationToken) ?? 0;
+        return new NotificationCountDto(unread, latest);
+    }
+
+    /// <summary>Marks one of the caller's notifications read. Somebody else's does not exist for them.</summary>
+    public async Task<MyNotificationDto> MarkReadAsync(long id, CancellationToken cancellationToken)
+    {
+        var userId = currentUser.RequireUserId();
+        var notification = await db.Notifications.SingleOrDefaultAsync(n => n.Id == id && n.UserId == userId,
+                               cancellationToken)
+                           ?? throw DomainException.NotFound("Notification", id);
+        notification.MarkRead(clock.GetUtcNow());
+        await db.SaveChangesAsync(cancellationToken);
+        return WithLink(new MyNotificationDto(notification.Id, notification.Subject, notification.Message,
+            notification.EmailStatus, notification.PushStatus, notification.CreatedAt, notification.ProcessedAt,
+            notification.Category, notification.Severity, notification.ReadAt, null, notification.TargetType,
+            notification.TargetId));
+    }
+
+    /// <summary>Marks every unread notification of the caller read, up to <paramref name="upToId"/> when given.</summary>
+    public async Task<int> MarkAllReadAsync(long? upToId, CancellationToken cancellationToken)
+    {
+        var userId = currentUser.RequireUserId();
+        var now = clock.GetUtcNow();
+        var query = db.Notifications.Where(n => n.UserId == userId && n.ReadAt == null);
+        if (upToId is { } last) query = query.Where(n => n.Id <= last);
+        return await query.ExecuteUpdateAsync(set => set.SetProperty(n => n.ReadAt, now), cancellationToken);
+    }
+
+    /// <summary>
+    /// The caller's notifications newer than <paramref name="afterId"/>, oldest first, with the unread count:
+    /// what one tick of the live stream sends. Read from the table, so every API instance sees every notification.
+    /// </summary>
+    public async Task<NotificationStreamUpdate> ChangesSinceAsync(long afterId, CancellationToken cancellationToken)
+    {
+        var userId = currentUser.RequireUserId();
+        var items = await db.Notifications.AsNoTracking().Where(n => n.UserId == userId && n.Id > afterId)
+            .OrderBy(n => n.Id).Take(20)
+            .Select(n => new MyNotificationDto(n.Id, n.Subject, n.Message, n.EmailStatus, n.PushStatus, n.CreatedAt,
+                n.ProcessedAt, n.Category, n.Severity, n.ReadAt, null, n.TargetType, n.TargetId))
+            .ToListAsync(cancellationToken);
+        var unread = await db.Notifications.CountAsync(n => n.UserId == userId && n.ReadAt == null, cancellationToken);
+        var latest = items.Count > 0 ? items[^1].Id : afterId;
+        return new NotificationStreamUpdate([.. items.Select(WithLink)], unread, latest);
     }
 
     public async Task<IReadOnlyList<PushSubscriptionDto>> MySubscriptionsAsync(CancellationToken cancellationToken)
@@ -130,9 +198,12 @@ public sealed class NotificationService(IBrewForgeDbContext db, IEmailSender ema
     /// </summary>
     public async Task<DispatchResult> DispatchPendingAsync(CancellationToken cancellationToken)
     {
-        var pending = await db.Notifications.Where(n => n.ProcessedAt == null).OrderBy(n => n.Id).Take(BatchSize)
+        // Claim the batch first (FOR UPDATE SKIP LOCKED plus a lease): two runs, on one instance or on
+        // several, never take the same notification, so nobody gets it twice (Playbook D-08).
+        var claimed = await db.ClaimPendingNotificationsAsync(BatchSize, clock.GetUtcNow(), ClaimLease, cancellationToken);
+        if (claimed.Count == 0) return new DispatchResult(0, 0, 0);
+        var pending = await db.Notifications.Where(n => claimed.Contains(n.Id)).OrderBy(n => n.Id)
             .ToListAsync(cancellationToken);
-        if (pending.Count == 0) return new DispatchResult(0, 0, 0);
 
         var userIds = pending.Select(n => n.UserId).Distinct().ToList();
         var users = await db.Users.IgnoreQueryFilters().AsNoTracking().Where(u => userIds.Contains(u.Id))

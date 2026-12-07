@@ -8,7 +8,8 @@ namespace BrewForge.Api.Scheduling;
 /// timer. A notification is queued in the transaction of the change it
 /// reports, and sent from here afterwards: a mail server that is slow or
 /// down never holds up or fails the request that caused the notification.
-/// One instance of the API should run this; two would both send.
+/// Any number of API instances may run this: each run leases its batch with
+/// FOR UPDATE SKIP LOCKED, so a notification is sent once (Playbook D-08).
 /// </summary>
 public sealed class NotificationDispatcher(IServiceScopeFactory scopes, IOptions<SchedulerOptions> options,
     ILogger<NotificationDispatcher> logger) : BackgroundService

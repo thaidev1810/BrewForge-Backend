@@ -105,4 +105,12 @@ public interface IBrewForgeDbContext
     /// </summary>
     Task<T> InTransactionAsync<T>(Func<Task<T>> work, CancellationToken cancellationToken = default);
     Task AdvisoryLockAsync(string key, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Takes up to <paramref name="batchSize"/> undelivered notifications for one
+    /// dispatcher run: rows another run holds are skipped, and the ones taken are
+    /// leased until <paramref name="now"/> + <paramref name="lease"/>. Returns their ids.
+    /// </summary>
+    Task<IReadOnlyList<long>> ClaimPendingNotificationsAsync(int batchSize, DateTimeOffset now, TimeSpan lease,
+        CancellationToken cancellationToken = default);
 }

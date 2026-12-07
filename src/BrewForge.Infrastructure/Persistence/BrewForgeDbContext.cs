@@ -552,6 +552,24 @@ public sealed class BrewForgeDbContext(DbContextOptions<BrewForgeDbContext> opti
     public Task AdvisoryLockAsync(string key, CancellationToken cancellationToken = default) =>
         Database.ExecuteSqlInterpolatedAsync($"SELECT pg_advisory_xact_lock(hashtext({key}))", cancellationToken);
 
+    public async Task<IReadOnlyList<long>> ClaimPendingNotificationsAsync(int batchSize, DateTimeOffset now,
+        TimeSpan lease, CancellationToken cancellationToken = default)
+    {
+        // D-08: rows are leased atomically; a second dispatcher (another
+        // instance or an overlapping run) skips locked or leased rows instead
+        // of sending them again. A crashed sender's lease simply expires.
+        var leaseUntil = now + lease;
+        return await Database.SqlQuery<long>($"""
+            UPDATE notification SET claimed_until = {leaseUntil}
+            WHERE id IN (
+                SELECT id FROM notification
+                WHERE processed_at IS NULL AND (claimed_until IS NULL OR claimed_until < {now})
+                ORDER BY id LIMIT {batchSize}
+                FOR UPDATE SKIP LOCKED)
+            RETURNING id AS "Value"
+            """).ToListAsync(cancellationToken);
+    }
+
     private static DomainException ReleasedVersionIsImmutable() =>
         DomainException.RuleViolation("BR-01",
             "A released recipe version cannot be modified. Create a new version instead.",

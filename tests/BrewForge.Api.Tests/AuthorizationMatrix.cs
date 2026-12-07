@@ -231,6 +231,10 @@ public static class AuthorizationMatrix
 
         // Web Push for the caller. Not in the contract.
         new("GET", "/me/notifications", Everyone),
+        new("GET", "/me/notifications/count", Everyone),
+        new("POST", "/me/notifications/{id}/read", Everyone),
+        new("POST", "/me/notifications/read-all", Everyone),
+        new("GET", "/me/notifications/stream", Everyone),
         new("GET", "/push/config", Everyone),
         new("GET", "/me/push-subscriptions", Everyone),
         new("POST", "/me/push-subscriptions", Everyone),

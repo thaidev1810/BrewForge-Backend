@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Http.Timeouts;
 using System.Diagnostics;
 using System.Globalization;
 using System.Threading.RateLimiting;
@@ -252,9 +253,31 @@ public static class OverloadSetup
         {
             app.UseRateLimiter();
             app.UseRequestTimeouts();
+            // D-09: when the request timeout fires, EF Core or Npgsql often
+            // surfaces it as a wrapped exception rather than a bare
+            // OperationCanceledException, and the error envelope used to turn
+            // that into 500. A request whose timeout token fired is a 504.
+            app.Use(async (context, next) =>
+            {
+                try
+                {
+                    await next(context);
+                }
+                catch (Exception) when (TimedOut(context) && !context.Response.HasStarted)
+                {
+                    app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("BrewForge.Timeout")
+                        .LogWarning("Request {Method} {Path} timed out", context.Request.Method, context.Request.Path);
+                    await ErrorEnvelope.WriteAsync(context, StatusCodes.Status504GatewayTimeout,
+                        ErrorEnvelope.Create(context, "TIMEOUT",
+                            "The request took too long and was stopped. Please try again."));
+                }
+            });
         }
         return app;
     }
+
+    private static bool TimedOut(HttpContext context) =>
+        context.Features.Get<IHttpRequestTimeoutFeature>()?.RequestTimeoutToken.IsCancellationRequested == true;
 
     private static string ClientKey(HttpContext context)
     {

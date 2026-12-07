@@ -96,7 +96,8 @@ public sealed partial class AuthorizationMatrixTests(BrewForgeApiFactory factory
             // An empty object: enough to pass authorization, never enough to change anything.
             request.Content = new StringContent("{}", Encoding.UTF8, "application/json");
         }
-        return client.SendAsync(request);
+        // Headers only: the notification stream answers 200 at once and then stays open.
+        return client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead);
     }
 
     // "api/v1/users/{id:long}" -> "/users/{id}"

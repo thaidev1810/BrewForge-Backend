@@ -29,7 +29,12 @@ public sealed record ErrorEnvelope(string Code, string Message, string? Rule, IR
     public static Task WriteAsync(HttpContext context, int statusCode, ErrorEnvelope envelope)
     {
         context.Response.StatusCode = statusCode;
-        return context.Response.WriteAsJsonAsync(envelope, context.RequestAborted);
+        // After the server's own timeout fires, RequestAborted is cancelled
+        // too (the timeout is linked into it). Writing the 504 with it threw,
+        // and the error middleware turned that into a 500 (Playbook D-09).
+        var timedOut = context.Features.Get<Microsoft.AspNetCore.Http.Timeouts.IHttpRequestTimeoutFeature>()
+            ?.RequestTimeoutToken.IsCancellationRequested == true;
+        return context.Response.WriteAsJsonAsync(envelope, timedOut ? CancellationToken.None : context.RequestAborted);
     }
 
     /// <summary>For a status produced without a body, such as an unknown route or a method the route does not offer.</summary>

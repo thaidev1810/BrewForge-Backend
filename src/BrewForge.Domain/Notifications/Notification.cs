@@ -14,6 +14,30 @@ public enum DeliveryStatus
     Skipped,
 }
 
+/// <summary>What a notification is about; decides its icon and the screen it opens (Playbook §5).</summary>
+public enum NotificationCategory
+{
+    Info,
+    Course,
+    Schedule,
+    Workshop,
+    Certificate,
+    Approval,
+    Recipe,
+    Readiness,
+    Launch,
+    Retraining,
+}
+
+/// <summary>How much a notification matters to the person reading it.</summary>
+public enum NotificationSeverity
+{
+    Info,
+    Success,
+    Warning,
+    Danger,
+}
+
 /// <summary>
 /// One message for one user, and what became of it on each of the two
 /// channels it is delivered by: e-mail and Web Push. The message itself is
@@ -27,12 +51,18 @@ public sealed class Notification
 
     private Notification() { }
 
-    public Notification(long userId, string subject, string message, DateTimeOffset now)
+    public Notification(long userId, string subject, string message, DateTimeOffset now,
+        NotificationCategory category = NotificationCategory.Info, NotificationSeverity severity = NotificationSeverity.Info,
+        string? targetType = null, long? targetId = null)
     {
         UserId = userId;
         Subject = Shorten(subject, 160);
         Message = Shorten(message, 1000);
         CreatedAt = now;
+        Category = category;
+        Severity = severity;
+        TargetType = targetType is null ? null : Shorten(targetType, 40);
+        TargetId = targetId;
     }
 
     public long Id { get; private set; }
@@ -49,6 +79,25 @@ public sealed class Notification
     public DateTimeOffset? ProcessedAt { get; private set; }
 
     public bool IsProcessed => ProcessedAt is not null;
+
+    public NotificationCategory Category { get; private set; } = NotificationCategory.Info;
+    public NotificationSeverity Severity { get; private set; } = NotificationSeverity.Info;
+
+    /// <summary>The record the notification is about (Course, WorkshopSession …), so the app can open it.</summary>
+    public string? TargetType { get; private set; }
+    public long? TargetId { get; private set; }
+
+    /// <summary>When the user opened or dismissed it in the app. Delivery by e-mail or push does not count as read.</summary>
+    public DateTimeOffset? ReadAt { get; private set; }
+
+    /// <summary>
+    /// A dispatcher run that took this row may work on it until then; another
+    /// run, on this instance or another, leaves it alone (Playbook D-08).
+    /// </summary>
+    public DateTimeOffset? ClaimedUntil { get; private set; }
+
+    /// <summary>Marks it read once; reading it again keeps the first time.</summary>
+    public void MarkRead(DateTimeOffset now) => ReadAt ??= now;
 
     /// <summary>
     /// Records one run of the dispatcher over this notification. A channel
@@ -68,6 +117,7 @@ public sealed class Notification
         var error = new[] { email.Error, push.Error }.Where(e => !string.IsNullOrWhiteSpace(e)).ToList();
         if (error.Count > 0) LastError = Shorten(string.Join(" | ", error), 500);
         if (EmailStatus != DeliveryStatus.Pending && PushStatus != DeliveryStatus.Pending) ProcessedAt = now;
+        ClaimedUntil = null;
     }
 
     private static DeliveryStatus Settle(DeliveryStatus current, DeliveryOutcome outcome, bool lastTry) =>
