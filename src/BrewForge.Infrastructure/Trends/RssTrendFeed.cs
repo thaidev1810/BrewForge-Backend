@@ -15,6 +15,29 @@ public sealed class TrendFeedOptions
     /// <summary>RSS feeds to read. Google Trends' daily trending searches for Vietnam by default.</summary>
     public string[] FeedUrls { get; set; } = ["https://trends.google.com/trending/rss?geo=VN"];
 
+    /// <summary>
+    /// Google News searches about drinks. Trending searches for the whole country rarely include a drink,
+    /// so these keep the page fed with what young customers are reading about drinks right now.
+    /// </summary>
+    public string[] DrinkNewsQueries { get; set; } =
+    [
+        "\"trà sữa\" OR \"đồ uống\" giới trẻ",
+        "\"cà phê\" xu hướng mới",
+        "matcha OR \"trà trái cây\" OR \"cà phê muối\" gây sốt",
+        "\"đồ uống\" OR \"món nước\" hot trend",
+    ];
+
+    /// <summary>Only news from the last this-many days counts.</summary>
+    public int NewsMaxAgeDays { get; set; } = 30;
+
+    /// <summary>Newest headlines kept from each news search.</summary>
+    public int NewsItemsPerQuery { get; set; } = 10;
+
+    /// <summary>The Google News RSS address for one search, in Vietnamese for Vietnam.</summary>
+    public static string NewsSearchUrl(string query, int maxAgeDays) =>
+        "https://news.google.com/rss/search?q=" + Uri.EscapeDataString($"{query} when:{maxAgeDays}d") +
+        "&hl=vi&gl=VN&ceid=VN:vi";
+
     public int CacheMinutes { get; set; } = 60;
     public int TimeoutSeconds { get; set; } = 6;
 }
@@ -56,7 +79,11 @@ public sealed class RssTrendFeed(
             var items = new List<ExternalTrend>();
             var answered = 0;
             // Configuration binding adds configured items to the default ones; read each feed once.
-            var urls = settings.FeedUrls.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            var trendUrls = settings.FeedUrls.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            var newsUrls = settings.DrinkNewsQueries.Distinct(StringComparer.OrdinalIgnoreCase)
+                .Select(q => TrendFeedOptions.NewsSearchUrl(q, settings.NewsMaxAgeDays)).ToList();
+            var urls = trendUrls.Concat(newsUrls).ToList();
+            var oldest = now.AddDays(-settings.NewsMaxAgeDays);
             foreach (var url in urls)
             {
                 try
@@ -64,7 +91,13 @@ public sealed class RssTrendFeed(
                     using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
                     timeout.CancelAfter(TimeSpan.FromSeconds(settings.TimeoutSeconds));
                     var xml = await http.GetStringAsync(new Uri(url), timeout.Token);
-                    items.AddRange(Parse(xml, new Uri(url).Host));
+                    var parsed = Parse(xml, new Uri(url).Host);
+                    if (newsUrls.Contains(url))
+                    {
+                        parsed = [.. parsed.Where(t => t.PublishedAt is null || t.PublishedAt >= oldest)
+                            .OrderByDescending(t => t.PublishedAt).Take(settings.NewsItemsPerQuery)];
+                    }
+                    items.AddRange(parsed);
                     answered++;
                 }
                 catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException
@@ -96,9 +129,16 @@ public sealed class RssTrendFeed(
             {
                 DateTimeOffset? published = DateTimeOffset.TryParse((string?)item.Element("pubDate"),
                     CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var at) ? at : null;
+                // Google News items name their publisher in <source> and repeat it after " - " in the title.
+                var publisher = ((string?)item.Element("source"))?.Trim();
+                var title = ((string?)item.Element("title") ?? "").Trim();
+                if (!string.IsNullOrEmpty(publisher) && title.EndsWith(" - " + publisher, StringComparison.Ordinal))
+                {
+                    title = title[..^(publisher.Length + 3)].TrimEnd();
+                }
                 return new ExternalTrend(
-                    ((string?)item.Element("title") ?? "").Trim(),
-                    source,
+                    title,
+                    string.IsNullOrEmpty(publisher) ? source : publisher,
                     (string?)item.Element(Ht + "approx_traffic"),
                     published,
                     (string?)item.Element("link"),

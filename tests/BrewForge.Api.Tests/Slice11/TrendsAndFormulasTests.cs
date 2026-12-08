@@ -153,4 +153,32 @@ public sealed class TrendsAndFormulasTests(BrewForgeApiFactory factory)
         Assert.Equal(["Matcha hút khách"], item.RelatedHeadlines);
         Assert.NotNull(item.PublishedAt);
     }
+
+    [Fact]
+    public void Google_news_items_name_their_publisher_and_drop_it_from_the_title()
+    {
+        const string xml = """
+            <rss version="2.0"><channel>
+              <item><title>Trà sữa kem muối gây sốt giới trẻ - VnExpress</title>
+                <link>https://news.google.com/rss/articles/abc</link>
+                <pubDate>Mon, 07 Dec 2026 02:00:00 GMT</pubDate>
+                <source url="https://vnexpress.net">VnExpress</source></item>
+            </channel></rss>
+            """;
+        var item = Assert.Single(BrewForge.Infrastructure.Trends.RssTrendFeed.Parse(xml, "news.google.com"));
+        Assert.Equal("Trà sữa kem muối gây sốt giới trẻ", item.Title);
+        Assert.Equal("VnExpress", item.Source);
+        Assert.Null(item.ApproxTraffic);
+        Assert.True(BrewForge.Application.Trends.TrendService.Mentions(item.Title, "trà sữa"));
+    }
+
+    [Fact]
+    public void Drink_news_searches_are_vietnamese_google_news_feeds_limited_to_recent_days()
+    {
+        var url = BrewForge.Infrastructure.Trends.TrendFeedOptions.NewsSearchUrl("\"trà sữa\" giới trẻ", 30);
+        Assert.StartsWith("https://news.google.com/rss/search?q=", url);
+        Assert.Contains(Uri.EscapeDataString("when:30d"), url);
+        Assert.EndsWith("&hl=vi&gl=VN&ceid=VN:vi", url);
+        Assert.NotEmpty(new BrewForge.Infrastructure.Trends.TrendFeedOptions().DrinkNewsQueries);
+    }
 }

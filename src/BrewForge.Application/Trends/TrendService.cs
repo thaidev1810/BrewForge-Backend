@@ -192,7 +192,7 @@ public sealed class TrendService(
 
         return new ExternalTrendsDto(batch.Sources, batch.Reachable, batch.FetchedAt, items.Count,
             [.. items.Where(i => i.Matched.Count > 0)],
-            [.. items.Where(i => i.Matched.Count == 0).Take(12)]);
+            [.. items.Where(i => i.Matched.Count == 0 && i.ApproxTraffic is not null).Take(12)]);
     }
 
     private async Task<IReadOnlyList<RecipeSuggestionDto>> SuggestAsync(IReadOnlyList<Season> seasons,
@@ -229,7 +229,7 @@ public sealed class TrendService(
                 var searched = idea.Keywords.Where(trendWords.Contains).ToList();
                 parts.Add(new ScorePartDto("Xu hướng tìm kiếm", Math.Min(30, searched.Count * 15),
                     searched.Count > 0
-                        ? $"Đang được tìm: {string.Join(", ", searched)}"
+                        ? $"Đang được tìm/nhắc tới: {string.Join(", ", searched)}"
                         : external.Reachable ? "Không trùng từ khóa đang hot" : "Chưa đọc được nguồn xu hướng bên ngoài"));
 
                 var rising = idea.Ingredients.Select(u => u.Code).Distinct().Where(risingIngredients.Contains).ToList();
