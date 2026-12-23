@@ -316,10 +316,14 @@ public sealed class AssessmentApiTests(BrewForgeApiFactory factory)
         Assert.Equal(JsonValueKind.Null, failedQuiz.GetProperty("certificateId").ValueKind);
         await factory.CompleteModulesAsync(TestUsers.Trainee, learner.EnrollmentId, learner.Setup.ModuleIds);
 
-        // The passed quiz is the last of the three conditions.
+        // The passed quiz alone does not certify either: the passed practical waits for the Training Manager...
         var quiz = await (await factory.AttemptQuizAsync(learner)).ShouldBeAsync(HttpStatusCode.OK);
-        Assert.Equal("PASSED", quiz.GetProperty("enrollmentState").GetString());
-        var certificateId = quiz.GetProperty("certificateId").GetInt64();
+        Assert.Equal("ELIGIBLE", quiz.GetProperty("enrollmentState").GetString());
+        Assert.Equal(JsonValueKind.Null, quiz.GetProperty("certificateId").ValueKind);
+        Assert.Equal("REVIEW", (await factory.PracticalStatusAsync(learner)).GetProperty("stage").GetString());
+
+        // ...whose approval is the last condition.
+        var certificateId = await factory.ApprovePracticalAsync(learner, practical);
 
         var enrollment = await factory.GetEnrollmentAsync(learner.EnrollmentId);
         Assert.Equal("PASSED", enrollment.GetProperty("state").GetString());
@@ -339,8 +343,12 @@ public sealed class AssessmentApiTests(BrewForgeApiFactory factory)
         Assert.Equal("ELIGIBLE", failed.GetProperty("enrollmentState").GetString());
 
         var passed = await (await factory.EvaluatePracticalAsync(learner)).ShouldBeAsync(HttpStatusCode.OK);
-        Assert.Equal("PASSED", passed.GetProperty("enrollmentState").GetString());
-        Assert.NotEqual(JsonValueKind.Null, passed.GetProperty("certificateId").ValueKind);
+        Assert.Equal("ELIGIBLE", passed.GetProperty("enrollmentState").GetString());
+        Assert.Equal(JsonValueKind.Null, passed.GetProperty("certificateId").ValueKind);
+        // While it waits for approval nothing more is graded.
+        await (await factory.EvaluatePracticalAsync(learner)).ShouldBeErrorAsync(HttpStatusCode.Conflict, rule: "PRACTICAL_REVIEW");
+        await factory.ApprovePracticalAsync(learner, passed);
+        Assert.Equal("PASSED", (await factory.GetEnrollmentAsync(learner.EnrollmentId)).GetProperty("state").GetString());
 
         // PASSED is final: nothing more is assessed on this enrolment.
         await (await factory.EvaluatePracticalAsync(learner)).ShouldBeErrorAsync(HttpStatusCode.Conflict, rule: "BR-32");

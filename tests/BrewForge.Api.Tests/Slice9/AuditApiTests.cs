@@ -237,8 +237,8 @@ public sealed class AuditApiTests(BrewForgeApiFactory factory)
         await (await factory.AttemptQuizAsync(trainee2, "TECHNIQUE", "SOP")).ShouldBeAsync(HttpStatusCode.OK);
         await factory.CompleteModulesAsync("trainee2", second, setup.ModuleIds);
         await (await factory.AttemptQuizAsync(trainee2)).ShouldBeAsync(HttpStatusCode.OK);
-        await (await factory.EvaluatePracticalAsync(trainee)).ShouldBeAsync(HttpStatusCode.OK);
-        await (await factory.EvaluatePracticalAsync(trainee2)).ShouldBeAsync(HttpStatusCode.OK);
+        await factory.ApprovePracticalAsync(trainee, await (await factory.EvaluatePracticalAsync(trainee)).ShouldBeAsync(HttpStatusCode.OK));
+        await factory.ApprovePracticalAsync(trainee2, await (await factory.EvaluatePracticalAsync(trainee2)).ShouldBeAsync(HttpStatusCode.OK));
         // The drink is sold at B01, where they work, and at B02, where nobody took the course.
         var recipeId = await factory.WithDbAsync(db => db.RecipeVersions.Where(v => v.Id == setup.RecipeVersionId).Select(v => v.RecipeId).SingleAsync());
         var atB01 = await factory.GoLiveAsync("B01", recipeId, setup.RecipeVersionId);

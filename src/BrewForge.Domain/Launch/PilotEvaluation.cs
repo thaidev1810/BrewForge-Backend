@@ -40,8 +40,13 @@ public static class PilotEvaluator
 {
     /// <param name="sales">The sales of the pilot's version at its branches.</param>
     /// <param name="controlSales">The sales of the control drink at the same branches, if a criterion names one.</param>
+    /// <param name="sellingDay">
+    /// Whether the branch sold the pilot's version on that day. A day on which the sale was suspended (BR-46),
+    /// after the drink was withdrawn, or on which the branch sold another version, is not expected to carry a
+    /// sales record of the pilot. Every day counts when it is left out.
+    /// </param>
     public static PilotEvaluation Evaluate(PilotProgram pilot, DateOnly today, IReadOnlyCollection<DailyCups> sales,
-        IReadOnlyCollection<DailyCups> controlSales)
+        IReadOnlyCollection<DailyCups> controlSales, Func<long, DateOnly, bool>? sellingDay = null)
     {
         // A pilot that is still running is measured up to today.
         var lastDay = pilot.EndDate < today ? pilot.EndDate : today;
@@ -55,9 +60,17 @@ public static class PilotEvaluator
             // A branch can only have sold from the day it went live.
             var liveFrom = branch.WentLiveAt is { } at ? TradingCalendar.DateOf(at) : (DateOnly?)null;
             var firstDay = liveFrom is null ? (DateOnly?)null : liveFrom > pilot.StartDate ? liveFrom : pilot.StartDate;
-            var expected = firstDay is { } first && first <= lastDay ? lastDay.DayNumber - first.DayNumber + 1 : 0;
+            var expectedDays = new HashSet<DateOnly>();
+            if (firstDay is { } first)
+            {
+                for (var day = first; day <= lastDay; day = day.AddDays(1))
+                {
+                    if (sellingDay is null || sellingDay(branch.BranchId, day)) expectedDays.Add(day);
+                }
+            }
+            var expected = expectedDays.Count;
 
-            var own = inPeriod.Where(day => day.BranchId == branch.BranchId).ToList();
+            var own = inPeriod.Where(day => day.BranchId == branch.BranchId && expectedDays.Contains(day.TradingDate)).ToList();
             var cups = own.Sum(day => day.Cups);
             var complete = expected > 0 && own.Count == expected;
             if (complete) scored.AddRange(own);

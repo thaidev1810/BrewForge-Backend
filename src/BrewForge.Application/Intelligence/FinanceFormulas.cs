@@ -1,3 +1,4 @@
+using BrewForge.Application.Common;
 namespace BrewForge.Application.Intelligence;
 
 /// <summary>
@@ -27,8 +28,8 @@ public static class FinanceFormulas
 
     public static IReadOnlyList<FinanceFormulaDto> Build(Facts f)
     {
-        var sales = f.HistoryEstimated ? "Ước tính (chưa có bán hàng)" : "Dữ liệu bán hàng";
-        var spoilageSource = f.SpoilageFromModel ? "Model hao hụt" : "Công thức dự phòng";
+        var sales = f.HistoryEstimated ? Lang.T("Ước tính (chưa có bán hàng)", "Estimated (no sales yet)") : Lang.T("Dữ liệu bán hàng", "Sales data");
+        var spoilageSource = f.SpoilageFromModel ? Lang.T("Model hao hụt", "Waste model") : Lang.T("Công thức dự phòng", "Fallback formula");
         var days = Math.Max(1, f.HistoryDays);
         var grossProfit = f.Revenue - f.Cogs - f.Waste;
         var net = grossProfit - f.Labor - f.Fixed;
@@ -47,50 +48,50 @@ public static class FinanceFormulas
 
         return
         [
-            new("revenue", "Doanh thu", "Doanh thu",
-                "Số ly bán × Giá bán trung bình mỗi ly",
-                [In("cups", "Số ly bán", f.Cups, "ly", sales), In("price", "Giá bán TB/ly", f.AvgPricePerCup, "đ", "Bảng giá công thức")],
-                (double)f.Revenue, "đ", $"Tiền thu vào trong {days} ngày."),
-            new("cogs", "Chi phí", "Giá vốn nguyên liệu (COGS)",
-                "Số ly bán × Giá vốn trung bình mỗi ly (định mức BOM + bao bì + điện nước)",
-                [In("cups", "Số ly bán", f.Cups, "ly", sales), In("bom", "Giá vốn TB/ly", f.AvgBomPerCup, "đ", "Định mức công thức × giá nguyên liệu")],
-                (double)f.Cogs, "đ", "Phần tiền nguyên liệu đi vào ly bán được."),
-            new("waste", "Chi phí", "Hao hụt",
-                "Giá vốn × Tỷ lệ hao hụt",
-                [In("cogs", "Giá vốn", f.Cogs, "đ", "Công thức Giá vốn"), InD("spoilagePct", "Tỷ lệ hao hụt", f.SpoilageRatePct, "%", spoilageSource)],
-                (double)f.Waste, "đ", "Nguyên liệu hỏng, quá hạn hoặc làm hỏng phải bỏ."),
-            new("grossProfit", "Lợi nhuận", "Lãi gộp",
-                "Doanh thu − Giá vốn − Hao hụt",
-                [In("revenue", "Doanh thu", f.Revenue, "đ", "Công thức Doanh thu"), In("cogs", "Giá vốn", f.Cogs, "đ", "Công thức Giá vốn"), In("waste", "Hao hụt", f.Waste, "đ", "Công thức Hao hụt")],
-                (double)grossProfit, "đ", "Tiền còn lại sau nguyên liệu, trước nhân công và mặt bằng."),
-            new("grossMargin", "Lợi nhuận", "Biên lợi nhuận gộp",
-                "Lãi gộp ÷ Doanh thu × 100",
-                [In("grossProfit", "Lãi gộp", grossProfit, "đ", "Công thức Lãi gộp"), In("revenue", "Doanh thu", f.Revenue, "đ", "Công thức Doanh thu")],
-                Math.Round(marginPct, 2), "%", "Ngành đồ uống thường nhắm 60-70%."),
-            new("netCashflow", "Dòng tiền", "Dòng tiền ròng",
-                "Lãi gộp − Nhân công − Chi phí cố định",
-                [In("grossProfit", "Lãi gộp", grossProfit, "đ", "Công thức Lãi gộp"), In("labor", "Nhân công", f.Labor, "đ", "Giây thao tác × đơn giá nhân công"), In("fixed", "Chi phí cố định", f.Fixed, "đ", "Mặt bằng, khấu hao theo chi nhánh")],
-                (double)net, "đ", "Âm nghĩa là chi nhiều hơn thu trong kỳ."),
-            new("contribution", "Hòa vốn", "Lãi góp mỗi ly",
-                "Giá bán TB − Giá vốn TB − Nhân công TB (tối thiểu 1.000 đ)",
-                [In("price", "Giá bán TB/ly", f.AvgPricePerCup, "đ", "Bảng giá công thức"), In("bom", "Giá vốn TB/ly", f.AvgBomPerCup, "đ", "Định mức công thức"), In("laborPerCup", "Nhân công TB/ly", f.AvgLaborPerCup, "đ", "Giây thao tác × đơn giá")],
-                (double)Math.Round(contribution, 0), "đ", "Mỗi ly bán thêm góp bao nhiêu để trả chi phí cố định."),
-            new("breakEven", "Hòa vốn", "Điểm hòa vốn mỗi ngày",
-                "⌈Chi phí cố định mỗi ngày ÷ Lãi góp mỗi ly⌉",
-                [In("dailyFixed", "Chi phí cố định/ngày", f.DailyFixed, "đ", "Cấu hình chi nhánh"), In("contribution", "Lãi góp/ly", contribution, "đ", "Công thức Lãi góp")],
-                (double)breakEven, "ly/ngày", "Bán ít hơn số này mỗi ngày là lỗ."),
-            new("safetyMargin", "Hòa vốn", "Biên an toàn",
-                "(Số ly TB/ngày − Điểm hòa vốn) ÷ Số ly TB/ngày × 100",
-                [InD("avgDailyCups", "Số ly TB/ngày", avgDailyCups, "ly", sales), In("breakEven", "Điểm hòa vốn", breakEven, "ly/ngày", "Công thức Điểm hòa vốn")],
-                Math.Round(safety, 1), "%", "Doanh số có thể giảm bao nhiêu phần trăm trước khi lỗ."),
-            new("health", "Tổng hợp", "Điểm sức khỏe dòng tiền",
-                "45 + 0,45 × Biên gộp% + (20 nếu dòng tiền dương, −15 nếu âm) − 2,5 × Hao hụt%, giới hạn 15-99",
-                [InD("grossMargin", "Biên gộp", marginPct, "%", "Công thức Biên gộp"), In("netCashflow", "Dòng tiền ròng", net, "đ", "Công thức Dòng tiền ròng"), InD("spoilagePct", "Tỷ lệ hao hụt", f.SpoilageRatePct, "%", spoilageSource)],
-                health, "điểm", "Quy tắc chấm điểm của BrewForge, không phải chuẩn ngành."),
-            new("forecastNet", "Dòng tiền", $"Dòng tiền {f.ForecastDays} ngày tới",
-                "Σ mỗi ngày dự báo: Số ly × (Giá − Giá vốn − Nhân công) − Hao hụt − Chi phí cố định/ngày",
-                [In("forecastInflow", "Doanh thu dự báo", f.ForecastInflow, "đ", "Số ly dự báo × Giá TB"), In("dailyFixed", "Chi phí cố định/ngày", f.DailyFixed, "đ", "Cấu hình chi nhánh"), InD("spoilagePct", "Tỷ lệ hao hụt", f.SpoilageRatePct, "%", spoilageSource)],
-                (double)f.ForecastNet, "đ", "Số ly dự báo lấy từ mức trung bình lịch sử và nhịp tuần."),
+            new("revenue", Lang.T("Doanh thu", "Revenue"), Lang.T("Doanh thu", "Revenue"),
+                Lang.T("Số ly bán × Giá bán trung bình mỗi ly", "Cups sold × average price per cup"),
+                [In("cups", Lang.T("Số ly bán", "Cups sold"), f.Cups, Lang.T("ly", "cups"), sales), In("price", Lang.T("Giá bán TB/ly", "Avg price/cup"), f.AvgPricePerCup, "đ", Lang.T("Bảng giá công thức", "Recipe price list"))],
+                (double)f.Revenue, "đ", Lang.T($"Tiền thu vào trong {days} ngày.", $"Money taken in over {days} days.")),
+            new("cogs", Lang.T("Chi phí", "Costs"), Lang.T("Giá vốn nguyên liệu (COGS)", "Ingredient cost (COGS)"),
+                Lang.T("Số ly bán × Giá vốn trung bình mỗi ly (định mức BOM + bao bì + điện nước)", "Cups sold × average cost per cup (BOM + packaging + utilities)"),
+                [In("cups", Lang.T("Số ly bán", "Cups sold"), f.Cups, Lang.T("ly", "cups"), sales), In("bom", Lang.T("Giá vốn TB/ly", "Avg cost/cup"), f.AvgBomPerCup, "đ", Lang.T("Định mức công thức × giá nguyên liệu", "Recipe quantities × ingredient prices"))],
+                (double)f.Cogs, "đ", Lang.T("Phần tiền nguyên liệu đi vào ly bán được.", "Ingredient money that went into cups sold.")),
+            new("waste", Lang.T("Chi phí", "Costs"), Lang.T("Hao hụt", "Waste"),
+                Lang.T("Giá vốn × Tỷ lệ hao hụt", "COGS × waste rate"),
+                [In("cogs", Lang.T("Giá vốn", "COGS"), f.Cogs, "đ", Lang.T("Công thức Giá vốn", "COGS formula")), InD("spoilagePct", Lang.T("Tỷ lệ hao hụt", "Waste rate"), f.SpoilageRatePct, "%", spoilageSource)],
+                (double)f.Waste, "đ", Lang.T("Nguyên liệu hỏng, quá hạn hoặc làm hỏng phải bỏ.", "Ingredients spoiled, expired or spilt and thrown away.")),
+            new("grossProfit", Lang.T("Lợi nhuận", "Profit"), Lang.T("Lãi gộp", "Gross profit"),
+                Lang.T("Doanh thu − Giá vốn − Hao hụt", "Revenue − COGS − Waste"),
+                [In("revenue", Lang.T("Doanh thu", "Revenue"), f.Revenue, "đ", Lang.T("Công thức Doanh thu", "Revenue formula")), In("cogs", Lang.T("Giá vốn", "COGS"), f.Cogs, "đ", Lang.T("Công thức Giá vốn", "COGS formula")), In("waste", Lang.T("Hao hụt", "Waste"), f.Waste, "đ", Lang.T("Công thức Hao hụt", "Waste formula"))],
+                (double)grossProfit, "đ", Lang.T("Tiền còn lại sau nguyên liệu, trước nhân công và mặt bằng.", "What is left after ingredients, before labour and rent.")),
+            new("grossMargin", Lang.T("Lợi nhuận", "Profit"), Lang.T("Biên lợi nhuận gộp", "Gross margin"),
+                Lang.T("Lãi gộp ÷ Doanh thu × 100", "Gross profit ÷ Revenue × 100"),
+                [In("grossProfit", Lang.T("Lãi gộp", "Gross profit"), grossProfit, "đ", Lang.T("Công thức Lãi gộp", "Gross profit formula")), In("revenue", Lang.T("Doanh thu", "Revenue"), f.Revenue, "đ", Lang.T("Công thức Doanh thu", "Revenue formula"))],
+                Math.Round(marginPct, 2), "%", Lang.T("Ngành đồ uống thường nhắm 60-70%.", "Drink businesses usually aim for 60-70%.")),
+            new("netCashflow", Lang.T("Dòng tiền", "Cashflow"), Lang.T("Dòng tiền ròng", "Net cashflow"),
+                Lang.T("Lãi gộp − Nhân công − Chi phí cố định", "Gross profit − Labour − Fixed costs"),
+                [In("grossProfit", Lang.T("Lãi gộp", "Gross profit"), grossProfit, "đ", Lang.T("Công thức Lãi gộp", "Gross profit formula")), In("labor", Lang.T("Nhân công", "Labour"), f.Labor, "đ", Lang.T("Giây thao tác × đơn giá nhân công", "Hands-on seconds × labour rate")), In("fixed", Lang.T("Chi phí cố định", "Fixed costs"), f.Fixed, "đ", Lang.T("Mặt bằng, khấu hao theo chi nhánh", "Rent and depreciation per branch"))],
+                (double)net, "đ", Lang.T("Âm nghĩa là chi nhiều hơn thu trong kỳ.", "Negative means more went out than came in.")),
+            new("contribution", Lang.T("Hòa vốn", "Break-even"), Lang.T("Lãi góp mỗi ly", "Contribution per cup"),
+                Lang.T("Giá bán TB − Giá vốn TB − Nhân công TB (tối thiểu 1.000 đ)", "Avg price − Avg cost − Avg labour (at least 1,000 đ)"),
+                [In("price", Lang.T("Giá bán TB/ly", "Avg price/cup"), f.AvgPricePerCup, "đ", Lang.T("Bảng giá công thức", "Recipe price list")), In("bom", Lang.T("Giá vốn TB/ly", "Avg cost/cup"), f.AvgBomPerCup, "đ", Lang.T("Định mức công thức", "Recipe quantities")), In("laborPerCup", Lang.T("Nhân công TB/ly", "Avg labour/cup"), f.AvgLaborPerCup, "đ", Lang.T("Giây thao tác × đơn giá", "Hands-on seconds × rate"))],
+                (double)Math.Round(contribution, 0), "đ", Lang.T("Mỗi ly bán thêm góp bao nhiêu để trả chi phí cố định.", "How much each extra cup puts towards fixed costs.")),
+            new("breakEven", Lang.T("Hòa vốn", "Break-even"), Lang.T("Điểm hòa vốn mỗi ngày", "Daily break-even"),
+                Lang.T("⌈Chi phí cố định mỗi ngày ÷ Lãi góp mỗi ly⌉", "⌈Daily fixed costs ÷ Contribution per cup⌉"),
+                [In("dailyFixed", Lang.T("Chi phí cố định/ngày", "Fixed costs/day"), f.DailyFixed, "đ", Lang.T("Cấu hình chi nhánh", "Branch settings")), In("contribution", Lang.T("Lãi góp/ly", "Contribution/cup"), contribution, "đ", Lang.T("Công thức Lãi góp", "Contribution formula"))],
+                (double)breakEven, Lang.T("ly/ngày", "cups/day"), Lang.T("Bán ít hơn số này mỗi ngày là lỗ.", "Selling fewer than this a day loses money.")),
+            new("safetyMargin", Lang.T("Hòa vốn", "Break-even"), Lang.T("Biên an toàn", "Safety margin"),
+                Lang.T("(Số ly TB/ngày − Điểm hòa vốn) ÷ Số ly TB/ngày × 100", "(Avg cups/day − Break-even) ÷ Avg cups/day × 100"),
+                [InD("avgDailyCups", Lang.T("Số ly TB/ngày", "Avg cups/day"), avgDailyCups, Lang.T("ly", "cups"), sales), In("breakEven", Lang.T("Điểm hòa vốn", "Break-even"), breakEven, Lang.T("ly/ngày", "cups/day"), Lang.T("Công thức Điểm hòa vốn", "Break-even formula"))],
+                Math.Round(safety, 1), "%", Lang.T("Doanh số có thể giảm bao nhiêu phần trăm trước khi lỗ.", "How far sales can fall before a loss.")),
+            new("health", Lang.T("Tổng hợp", "Overall"), Lang.T("Điểm sức khỏe dòng tiền", "Cashflow health score"),
+                Lang.T("45 + 0,45 × Biên gộp% + (20 nếu dòng tiền dương, −15 nếu âm) − 2,5 × Hao hụt%, giới hạn 15-99", "45 + 0.45 × Gross margin% + (20 if cashflow is positive, −15 if negative) − 2.5 × Waste%, capped 15-99"),
+                [InD("grossMargin", Lang.T("Biên gộp", "Gross margin"), marginPct, "%", Lang.T("Công thức Biên gộp", "Gross margin formula")), In("netCashflow", Lang.T("Dòng tiền ròng", "Net cashflow"), net, "đ", Lang.T("Công thức Dòng tiền ròng", "Net cashflow formula")), InD("spoilagePct", Lang.T("Tỷ lệ hao hụt", "Waste rate"), f.SpoilageRatePct, "%", spoilageSource)],
+                health, Lang.T("điểm", "pts"), Lang.T("Quy tắc chấm điểm của BrewForge, không phải chuẩn ngành.", "BrewForge's own scoring rule, not an industry standard.")),
+            new("forecastNet", Lang.T("Dòng tiền", "Cashflow"), Lang.T($"Dòng tiền {f.ForecastDays} ngày tới", $"Cashflow, next {f.ForecastDays} days"),
+                Lang.T("Σ mỗi ngày dự báo: Số ly × (Giá − Giá vốn − Nhân công) − Hao hụt − Chi phí cố định/ngày", "Σ over forecast days: Cups × (Price − Cost − Labour) − Waste − Fixed costs/day"),
+                [In("forecastInflow", Lang.T("Doanh thu dự báo", "Forecast revenue"), f.ForecastInflow, "đ", Lang.T("Số ly dự báo × Giá TB", "Forecast cups × avg price")), In("dailyFixed", Lang.T("Chi phí cố định/ngày", "Fixed costs/day"), f.DailyFixed, "đ", Lang.T("Cấu hình chi nhánh", "Branch settings")), InD("spoilagePct", Lang.T("Tỷ lệ hao hụt", "Waste rate"), f.SpoilageRatePct, "%", spoilageSource)],
+                (double)f.ForecastNet, "đ", Lang.T("Số ly dự báo lấy từ mức trung bình lịch sử và nhịp tuần.", "Forecast cups come from the historical average and the weekly rhythm.")),
         ];
     }
 }

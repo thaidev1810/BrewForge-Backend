@@ -36,6 +36,22 @@ public static class SeasonCalendar
 
     public static readonly IReadOnlyList<Season> All = [Tet, Spring, Summer, Autumn, Winter];
 
+    /// <summary>English name, weather and leaning of each season, for clients that ask for English.</summary>
+    private static readonly Dictionary<string, (string Name, string Weather, string Leaning)> English = new()
+    {
+        ["TET"] = ("Tết & early spring", "Cold; customers buy gifts and go out in groups", "Hot drinks, warm flavours, flowers and red fruit, good as gifts"),
+        ["SPRING"] = ("Spring, humid", "Warming up, humid, drizzle", "Light floral teas, clean sour notes, hot and iced"),
+        ["SUMMER"] = ("Hot summer", "Hot 33-38°C, strong sun", "Iced and blended drinks, tropical fruit, less sugar, cooling"),
+        ["AUTUMN"] = ("Cool autumn", "Cool and dry", "Roasted, smoky, vanilla and milky notes; hot drinks start to sell"),
+        ["WINTER"] = ("Cold winter", "Cold 10-16°C, monsoon wind", "Rich hot drinks, hot milk tea, cream coffee"),
+    };
+
+    /// <summary>The season in the language of the current request.</summary>
+    public static Season Localized(Season s) =>
+        BrewForge.Application.Common.Lang.IsEnglish && English.TryGetValue(s.Code, out var en)
+            ? s with { Name = en.Name, Weather = en.Weather, Leaning = en.Leaning }
+            : s;
+
     public static Season? Find(string? code) =>
         All.FirstOrDefault(s => string.Equals(s.Code, code?.Trim(), StringComparison.OrdinalIgnoreCase));
 

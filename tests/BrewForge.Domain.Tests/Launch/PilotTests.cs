@@ -266,10 +266,14 @@ public sealed class PilotTests
         Assert.Equal(PilotProgram.StateRule, Refused(pilot.Cancel).Rule);
         Assert.False(Pilot().EndIfDue(AfterTheEnd)); // a DRAFT does not end, it is started or cancelled
 
-        var cancelledWhileRunning = Running();
-        cancelledWhileRunning.Cancel();
-        Assert.Equal(PilotState.Cancelled, cancelledWhileRunning.State);
-        Assert.Equal(PilotProgram.StateRule, Refused(() => cancelledWhileRunning.Start(Start)).Rule);
+        // WF-04: CANCELLED only while still a DRAFT; a RUNNING pilot runs to its end date.
+        var running = Running();
+        Assert.Equal(PilotProgram.StateRule, Refused(running.Cancel).Rule);
+        Assert.Equal(PilotState.Running, running.State);
+        var cancelled = Pilot();
+        cancelled.Cancel();
+        Assert.Equal(PilotState.Cancelled, cancelled.State);
+        Assert.Equal(PilotProgram.StateRule, Refused(() => cancelled.Start(Start)).Rule);
     }
 
     [Fact]
@@ -633,7 +637,7 @@ public sealed class PilotTests
 
         // It is not changed, by another decision or by anything else: the record has no way to change.
         var refusal = Refused(() => pilot.Decide(LaunchDecisionType.Discontinue, "{}", Manager, Now.AddDays(1)));
-        Assert.Equal("BR-27", refusal.Rule);
+        Assert.Equal("BR-28", refusal.Rule);
         Assert.Equal((LaunchDecisionType.Rollout, figures), (pilot.Decision!.Decision, pilot.Decision.EvaluatedJson));
         Assert.DoesNotContain(typeof(LaunchDecision).GetProperties(), property => property.SetMethod is { IsPublic: true });
         Assert.DoesNotContain(typeof(LaunchDecision).GetMethods(), m => m.DeclaringType == typeof(LaunchDecision) && !m.IsSpecialName);

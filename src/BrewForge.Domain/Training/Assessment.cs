@@ -71,14 +71,18 @@ public sealed class PracticalEvaluation
 
     private PracticalEvaluation() { }
 
-    internal PracticalEvaluation(long evaluatedBy, IReadOnlyList<ChecklistMark> marks, PracticalVideo video,
-        DateTimeOffset evaluatedAt)
+    internal PracticalEvaluation(long evaluatedBy, IReadOnlyList<ChecklistMark> marks, PracticalVideo? video,
+        DateTimeOffset evaluatedAt, PracticalSubmission? submission = null, string? comment = null)
     {
         EvaluatedBy = evaluatedBy;
         ChecklistJson = JsonSerializer.Serialize(marks, ChecklistFormat);
         // Passed only when every item passed. An empty checklist proves nothing.
         Passed = marks.Count > 0 && marks.All(mark => mark.Passed);
         Video = video;
+        Submission = submission;
+        Comment = comment;
+        // A passed practical waits for the Training Manager; a failed one has nothing to approve.
+        ReviewStatus = Passed ? PracticalReviewStatus.Pending : null;
         EvaluatedAt = evaluatedAt;
     }
 
@@ -92,6 +96,29 @@ public sealed class PracticalEvaluation
     public long? PracticalVideoId { get; private set; }
     public PracticalVideo? Video { get; private set; }
     public DateTimeOffset EvaluatedAt { get; private set; }
+
+    /// <summary>The trainee's submission this evaluation grades; null for a practical observed in person.</summary>
+    public long? SubmissionId { get; private set; }
+    public PracticalSubmission? Submission { get; private set; }
+
+    /// <summary>The trainer's overall feedback to the trainee.</summary>
+    public string? Comment { get; private set; }
+
+    /// <summary>The Training Manager's decision; set on passed evaluations only.</summary>
+    public PracticalReviewStatus? ReviewStatus { get; private set; }
+    public long? ReviewedBy { get; private set; }
+    public DateTimeOffset? ReviewedAt { get; private set; }
+    public string? ReviewNote { get; private set; }
+
+    public bool AwaitsReview => ReviewStatus == PracticalReviewStatus.Pending;
+
+    internal void Review(bool approve, long reviewerId, string? note, DateTimeOffset now)
+    {
+        ReviewStatus = approve ? PracticalReviewStatus.Approved : PracticalReviewStatus.Rejected;
+        ReviewedBy = reviewerId;
+        ReviewNote = note;
+        ReviewedAt = now;
+    }
 
     public IReadOnlyList<ChecklistMark> Marks() =>
         JsonSerializer.Deserialize<List<ChecklistMark>>(ChecklistJson, ChecklistFormat) ?? [];

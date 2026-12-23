@@ -96,19 +96,22 @@ public sealed class PilotApiTests(BrewForgeApiFactory factory)
         var pilot = await factory.NewPilotAsync();
         var body = Body(pilot.VersionId, pilot.BranchIds);
 
-        // While it is a DRAFT, and while it is RUNNING.
+        // While it is a DRAFT.
         var refusal = await (await manager.PostAsJsonAsync(Pilots, body)).ShouldBeErrorAsync(HttpStatusCode.Conflict, rule: "BR-28");
         Assert.Contains("recipeVersionId", refusal.DetailFields());
-        await factory.StartPilotAsync(pilot.PilotId);
-        await (await manager.PostAsJsonAsync(Pilots, body)).ShouldBeErrorAsync(HttpStatusCode.Conflict, rule: "BR-28");
 
-        // Cancelled, its version is free for another.
+        // Cancelled (WF-04: only a DRAFT is), its version is free for another.
         var cancelled = await (await manager.PostAsync($"{pilot.Url}/cancel", null)).ShouldBeAsync(HttpStatusCode.OK);
         Assert.Equal("CANCELLED", cancelled.GetProperty("state").GetString());
-        await (await manager.PostAsJsonAsync(Pilots, body)).ShouldBeAsync(HttpStatusCode.Created);
+        var next = (await (await manager.PostAsJsonAsync(Pilots, body)).ShouldBeAsync(HttpStatusCode.Created)).Id();
         // A cancelled pilot is over: it is not started, cancelled again or changed.
         await (await manager.PostAsync($"{pilot.Url}/start", null)).ShouldBeErrorAsync(HttpStatusCode.Conflict, rule: "STATE_TRANSITION");
         await (await manager.PostAsync($"{pilot.Url}/cancel", null)).ShouldBeErrorAsync(HttpStatusCode.Conflict, rule: "STATE_TRANSITION");
+
+        // While it is RUNNING; and a RUNNING pilot is not cancelled.
+        await factory.StartPilotAsync(next);
+        await (await manager.PostAsJsonAsync(Pilots, body)).ShouldBeErrorAsync(HttpStatusCode.Conflict, rule: "BR-28");
+        await (await manager.PostAsync($"{Pilots}/{next}/cancel", null)).ShouldBeErrorAsync(HttpStatusCode.Conflict, rule: "STATE_TRANSITION");
     }
 
     [Fact]
@@ -151,8 +154,11 @@ public sealed class PilotApiTests(BrewForgeApiFactory factory)
         Assert.Equal("RELEASED", (await factory.GetVersionAsync(pilot.VersionId)).GetProperty("state").GetString());
         Assert.Equal("VALIDATED", (await factory.GetVersionAsync(next)).GetProperty("state").GetString());
 
-        // The pilot abandoned, the release goes through.
-        await (await manager.PostAsync($"{pilot.Url}/cancel", null)).ShouldBeAsync(HttpStatusCode.OK);
+        // WF-04: a RUNNING pilot is not cancelled; once it is over, the release goes through.
+        await (await manager.PostAsync($"{pilot.Url}/cancel", null)).ShouldBeErrorAsync(HttpStatusCode.Conflict, rule: "STATE_TRANSITION");
+        await factory.WithDbAsync(db => db.Database.ExecuteSqlAsync(
+            $"UPDATE pilot_program SET start_date = start_date - 14, end_date = end_date - 14 WHERE id = {pilot.PilotId}"));
+        Assert.Equal("ENDED", (await factory.GetPilotAsync(pilot.PilotId)).GetProperty("state").GetString());
         await (await manager.PostAsync($"{RecipeScenario.Versions}/{next}/release", null)).ShouldBeAsync(HttpStatusCode.OK);
         Assert.Equal("SUPERSEDED", (await factory.GetVersionAsync(pilot.VersionId)).GetProperty("state").GetString());
     }
@@ -564,8 +570,8 @@ public sealed class PilotApiTests(BrewForgeApiFactory factory)
         Assert.Equal(47.5m, (await factory.GetPilotAsync(pilot.PilotId)).GetProperty("decision").GetProperty("evaluated")
             .GetProperty("criteria")[0].GetProperty("actual").GetDecimal());
 
-        // It is taken once.
-        await (await factory.DecideAsync(pilot.PilotId, "ROLLOUT")).ShouldBeErrorAsync(HttpStatusCode.Conflict, rule: "BR-27");
+        // It is taken once (WF-04: BR-28).
+        await (await factory.DecideAsync(pilot.PilotId, "ROLLOUT")).ShouldBeErrorAsync(HttpStatusCode.Conflict, rule: "BR-28");
         Assert.Equal("REVISE", (await factory.GetPilotAsync(pilot.PilotId)).GetProperty("decision").GetProperty("decision").GetString());
         // REVISE leaves the branches selling what they sell.
         Assert.All(await factory.LaunchStatusesAsync(pilot.RecipeId), row => Assert.Equal("LIVE", row.GetProperty("status").GetString()));

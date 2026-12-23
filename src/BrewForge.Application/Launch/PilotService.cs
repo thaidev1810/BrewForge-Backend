@@ -31,17 +31,20 @@ public sealed record PilotBranchDto(long BranchId, string? BranchCode, string? B
 
 /// <summary>The decision, with the figures exactly as they were evaluated when it was taken (BR-27).</summary>
 public sealed record LaunchDecisionDto(LaunchDecisionType Decision, long DecidedBy, DateTimeOffset DecidedAt,
-    JsonElement Evaluated);
+    JsonElement Evaluated, string? DecidedByName = null);
 
 public sealed record PilotDto(long Id, long RecipeVersionId, long RecipeId, string RecipeCode, string RecipeName,
     int VersionNo, string Name, DateOnly StartDate, DateOnly EndDate, int MinCertifiedStaff, PilotState State,
     long CreatedBy, IReadOnlyList<PilotCriterion> Criteria, IReadOnlyList<PilotBranchDto> Branches,
     LaunchDecisionDto? Decision);
 
-/// <summary>One pilot branch against the gate: certified staff counted now, against the threshold.</summary>
+/// <summary>One pilot branch against the gate: certified staff counted now, against the threshold.
+/// <c>BranchConfirmedAt</c> is the readiness confirmation of the branch manager (BR-45); <c>HasManager</c> says
+/// whether the branch has a manager who must give it before the sale can open.</summary>
 public sealed record BranchReadinessDto(long BranchId, string? BranchCode, PilotBranchState ReadinessState,
     int CertifiedCount, int MinCertifiedStaff, bool CoverageMet, LaunchStatus? LaunchStatus, long? LiveVersionId,
-    DateTimeOffset? WentLiveAt);
+    DateTimeOffset? WentLiveAt, string? BranchName = null, long? LaunchStatusId = null,
+    DateTimeOffset? BranchConfirmedAt = null, string? BranchConfirmedByName = null, bool HasManager = false);
 
 public sealed record PilotReadinessDto(long PilotId, PilotState State, long RecipeVersionId, int MinCertifiedStaff,
     IReadOnlyList<BranchReadinessDto> Branches);
@@ -151,11 +154,12 @@ public sealed class PilotService(IBrewForgeDbContext db, LaunchReadinessService 
         }
 
         db.Audit(AuditEntities.PilotProgram, () => pilot.Id, AuditActions.Start, Summary(pilot));
+        await TellBranchesPilotStartedAsync(pilot, recipeId, cancellationToken);
         await db.SaveChangesAsync(cancellationToken);
         return (await ToDtosAsync([pilot], cancellationToken))[0];
     }
 
-    /// <summary>DRAFT or RUNNING to CANCELLED. What the branches sell does not change by this.</summary>
+    /// <summary>DRAFT to CANCELLED (WF-04). A pilot that has started runs to its end date.</summary>
     public async Task<PilotDto> CancelAsync(long id, CancellationToken cancellationToken)
     {
         var pilot = await FindAsync(id, cancellationToken);
@@ -177,14 +181,30 @@ public sealed class PilotService(IBrewForgeDbContext db, LaunchReadinessService 
             .Where(l => l.RecipeId == recipeId && branchIds.Contains(l.BranchId))
             .ToDictionaryAsync(l => l.BranchId, cancellationToken);
 
+        var names = await db.Branches.AsNoTracking().IgnoreQueryFilters().Where(b => branchIds.Contains(b.Id))
+            .ToDictionaryAsync(b => b.Id, b => b.Name, cancellationToken);
+        var confirmerIds = launches.Values.Select(l => l.BranchConfirmedBy).OfType<long>().Distinct().ToList();
+        var confirmers = await db.Users.AsNoTracking().IgnoreQueryFilters().Where(u => confirmerIds.Contains(u.Id))
+            .ToDictionaryAsync(u => u.Id, u => u.FullName, cancellationToken);
+        var managed = await db.Users.AsNoTracking().IgnoreQueryFilters()
+            .Where(u => u.Role.RoleName == RoleName.BranchManager && u.Status == UserStatus.Active
+                        && u.BranchId != null && branchIds.Contains(u.BranchId.Value))
+            .Select(u => u.BranchId!.Value).Distinct().ToListAsync(cancellationToken);
+
         var rows = new List<BranchReadinessDto>();
         foreach (var branch in pilot.Branches.OrderBy(b => b.BranchId))
         {
             var certified = await readiness.CertifiedCountAsync(branch.BranchId, pilot.RecipeVersionId, cancellationToken);
             var launch = launches.GetValueOrDefault(branch.BranchId);
-            rows.Add(new BranchReadinessDto(branch.BranchId, codes.GetValueOrDefault(branch.BranchId), branch.ReadinessState,
+            // Shown as counted now: READY means the threshold is met at this moment.
+            var state = branch.IsLive || pilot.State != PilotState.Running ? branch.ReadinessState
+                : certified >= pilot.MinCertifiedStaff ? PilotBranchState.Ready : PilotBranchState.Preparing;
+            rows.Add(new BranchReadinessDto(branch.BranchId, codes.GetValueOrDefault(branch.BranchId), state,
                 certified, pilot.MinCertifiedStaff, certified >= pilot.MinCertifiedStaff, launch?.Status,
-                launch is { IsLive: true } ? launch.RecipeVersionId : null, branch.WentLiveAt));
+                launch is { IsLive: true } ? launch.RecipeVersionId : null, branch.WentLiveAt,
+                names.GetValueOrDefault(branch.BranchId), launch?.Id, launch?.BranchConfirmedAt,
+                launch?.BranchConfirmedBy is { } by ? confirmers.GetValueOrDefault(by) : null,
+                managed.Contains(branch.BranchId)));
         }
         return new PilotReadinessDto(pilot.Id, pilot.State, pilot.RecipeVersionId, pilot.MinCertifiedStaff, rows);
     }
@@ -318,10 +338,16 @@ public sealed class PilotService(IBrewForgeDbContext db, LaunchReadinessService 
         var today = Today;
         var due = await db.PilotPrograms.IgnoreQueryFilters()
             .Where(p => p.State == PilotState.Running && p.EndDate < today).ToListAsync(cancellationToken);
-        foreach (var pilot in due.Where(pilot => pilot.EndIfDue(today)))
+        var ended = due.Where(pilot => pilot.EndIfDue(today)).ToList();
+        var rdManagers = ended.Count == 0 ? [] : await LaunchNotices.HoldersOfAsync(db, RoleName.RdManager, cancellationToken);
+        foreach (var pilot in ended)
         {
             db.Audit(AuditEntities.PilotProgram, () => pilot.Id, AuditActions.End,
                 new { pilot.EndDate, trigger = "end_date passed" });
+            // F-18: the R&D manager is told the pilot waits for their one decision.
+            LaunchNotices.Tell(db, rdManagers, "Pilot ended",
+                $"The pilot '{pilot.Name}' ended on {pilot.EndDate:yyyy-MM-dd}. Review the evaluation and record the decision.",
+                clock.GetUtcNow(), new { pilotId = pilot.Id, pilot.RecipeVersionId });
         }
         if (due.Count > 0) await db.SaveChangesAsync(cancellationToken);
     }
@@ -342,7 +368,46 @@ public sealed class PilotService(IBrewForgeDbContext db, LaunchReadinessService 
                             && s.TradingDate >= pilot.StartDate && s.TradingDate <= pilot.EndDate)
                 .Select(s => new DailyCups(s.BranchId, s.TradingDate, s.CupsSold)).ToListAsync(cancellationToken);
 
-        return PilotEvaluator.Evaluate(pilot, Today, sales, control);
+        // BR-24/BR-46: a branch is expected to report only the days it sold the pilot's version.
+        var recipeId = await RecipeIdOfAsync(pilot, cancellationToken);
+        var launches = await db.BranchLaunchStatuses.AsNoTracking().IgnoreQueryFilters()
+            .Where(l => l.RecipeId == recipeId && branchIds.Contains(l.BranchId))
+            .ToDictionaryAsync(l => l.BranchId, cancellationToken);
+        var changes = await history.LoadAsync([.. launches.Values.Select(l => l.Id)], cancellationToken);
+        bool SellingDay(long branchId, DateOnly day)
+        {
+            if (!launches.TryGetValue(branchId, out var launch)) return false;
+            try
+            {
+                return launch.VersionSoldOn(day, LaunchHistory.Of(changes, launch.Id)) == pilot.RecipeVersionId;
+            }
+            catch (DomainException)
+            {
+                return false;
+            }
+        }
+
+        return PilotEvaluator.Evaluate(pilot, Today, sales, control, SellingDay);
+    }
+
+    /// <summary>
+    /// WF-04 stage 2: the managers of the pilot branches learn that the drink is coming, and whether their
+    /// branch has enough certified staff to confirm readiness now (READY) or must train first (PREPARING).
+    /// </summary>
+    private async Task TellBranchesPilotStartedAsync(PilotProgram pilot, long recipeId, CancellationToken cancellationToken)
+    {
+        var drink = await LaunchNotices.DrinkAsync(db, recipeId, pilot.RecipeVersionId, cancellationToken);
+        var now = clock.GetUtcNow();
+        foreach (var branch in pilot.Branches)
+        {
+            var ready = branch.ReadinessState == PilotBranchState.Ready;
+            LaunchNotices.Tell(db, await LaunchNotices.BranchManagersOfAsync(db, branch.BranchId, cancellationToken),
+                "Pilot started",
+                ready
+                    ? $"The pilot of '{drink}' started. Your branch has enough certified staff: confirm readiness, then open the sale."
+                    : $"The pilot of '{drink}' started. Your branch needs {pilot.MinCertifiedStaff} certified staff before it can confirm readiness.",
+                now, new { pilotId = pilot.Id, branchId = branch.BranchId, recipeId, pilot.RecipeVersionId });
+        }
     }
 
     private async Task<PilotProgram> FindAsync(long id, CancellationToken cancellationToken)
@@ -409,6 +474,9 @@ public sealed class PilotService(IBrewForgeDbContext db, LaunchReadinessService 
         var branchIds = pilots.SelectMany(p => p.Branches).Select(b => b.BranchId).Distinct().ToList();
         var branches = await db.Branches.AsNoTracking().Where(b => branchIds.Contains(b.Id))
             .ToDictionaryAsync(b => b.Id, b => new { b.BranchCode, b.Name }, cancellationToken);
+        var deciderIds = pilots.Select(p => p.Decision?.DecidedBy).OfType<long>().Distinct().ToList();
+        var deciders = await db.Users.AsNoTracking().IgnoreQueryFilters().Where(u => deciderIds.Contains(u.Id))
+            .ToDictionaryAsync(u => u.Id, u => u.FullName, cancellationToken);
 
         return
         [
@@ -427,7 +495,8 @@ public sealed class PilotService(IBrewForgeDbContext db, LaunchReadinessService 
                     ],
                     pilot.Decision is { } decision
                         ? new LaunchDecisionDto(decision.Decision, decision.DecidedBy, decision.DecidedAt,
-                            JsonSerializer.Deserialize<JsonElement>(decision.EvaluatedJson))
+                            JsonSerializer.Deserialize<JsonElement>(decision.EvaluatedJson),
+                            deciders.GetValueOrDefault(decision.DecidedBy))
                         : null);
             }),
         ];

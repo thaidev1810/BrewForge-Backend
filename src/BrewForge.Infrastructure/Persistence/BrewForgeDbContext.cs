@@ -55,6 +55,7 @@ public sealed class BrewForgeDbContext(DbContextOptions<BrewForgeDbContext> opti
     public DbSet<Enrollment> Enrollments => Set<Enrollment>();
     public DbSet<Attendance> Attendances => Set<Attendance>();
     public DbSet<PracticalVideo> PracticalVideos => Set<PracticalVideo>();
+    public DbSet<PracticalSubmission> PracticalSubmissions => Set<PracticalSubmission>();
     public DbSet<Certificate> Certificates => Set<Certificate>();
     public DbSet<BranchLaunchStatus> BranchLaunchStatuses => Set<BranchLaunchStatus>();
     public DbSet<SalesRecord> SalesRecords => Set<SalesRecord>();
@@ -312,6 +313,9 @@ public sealed class BrewForgeDbContext(DbContextOptions<BrewForgeDbContext> opti
             enrollment.HasMany(e => e.PracticalVideos).WithOne().HasForeignKey(v => v.EnrollmentId)
                 .OnDelete(DeleteBehavior.Cascade);
             enrollment.Navigation(e => e.PracticalVideos).UsePropertyAccessMode(PropertyAccessMode.Field);
+            enrollment.HasMany(e => e.PracticalSubmissions).WithOne().HasForeignKey(s => s.EnrollmentId)
+                .OnDelete(DeleteBehavior.Cascade);
+            enrollment.Navigation(e => e.PracticalSubmissions).UsePropertyAccessMode(PropertyAccessMode.Field);
             enrollment.HasQueryFilter(e => BranchScope == null || e.User.BranchId == BranchScope);
         });
 
@@ -327,6 +331,19 @@ public sealed class BrewForgeDbContext(DbContextOptions<BrewForgeDbContext> opti
             // One recording is the evidence of one evaluation.
             evaluation.HasOne(p => p.Video).WithOne().HasForeignKey<PracticalEvaluation>(p => p.PracticalVideoId)
                 .OnDelete(DeleteBehavior.Restrict);
+            // The trainee's submission this evaluation grades, if any (016).
+            evaluation.HasOne(p => p.Submission).WithOne().HasForeignKey<PracticalEvaluation>(p => p.SubmissionId)
+                .OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<PracticalSubmission>(submission =>
+        {
+            submission.Property(s => s.SelfAssessmentJson).HasColumnType("jsonb");
+            submission.HasOne(s => s.Video).WithMany().HasForeignKey(s => s.PracticalVideoId)
+                .OnDelete(DeleteBehavior.Restrict);
+            // The same reach as the enrolment it belongs to.
+            submission.HasQueryFilter(s => BranchScope == null
+                || Enrollments.Any(e => e.Id == s.EnrollmentId && e.User.BranchId == BranchScope));
         });
 
         modelBuilder.Entity<PracticalVideo>(video =>

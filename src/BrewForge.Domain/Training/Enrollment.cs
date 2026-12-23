@@ -157,6 +157,7 @@ public sealed class Enrollment
     private readonly List<QuizAttempt> _quizAttempts = [];
     private readonly List<PracticalEvaluation> _practicalEvaluations = [];
     private readonly List<PracticalVideo> _practicalVideos = [];
+    private readonly List<PracticalSubmission> _practicalSubmissions = [];
 
     private Enrollment() { }
 
@@ -179,6 +180,9 @@ public sealed class Enrollment
 
     /// <summary>Every recording of a practical of this enrolment. Each is the evidence of one evaluation.</summary>
     public IReadOnlyList<PracticalVideo> PracticalVideos => _practicalVideos;
+
+    /// <summary>Every practical the trainee handed in, graded or still waiting.</summary>
+    public IReadOnlyList<PracticalSubmission> PracticalSubmissions => _practicalSubmissions;
 
     /// <summary>Whether the state model has a transition from one state to the other.</summary>
     public static bool IsAllowed(EnrollmentState from, EnrollmentState to) => Transitions.Contains((from, to));
@@ -384,7 +388,10 @@ public sealed class Enrollment
     {
         if (uploaderId == UserId)
         {
-            throw DomainException.Forbidden("BR-14", "A trainee can never upload the recording of their own practical.");
+            // The trainee films their own practical to hand it in. Only once the quiz is passed and
+            // while nothing they handed in is still waiting; they still never grade it (BR-14).
+            EnsureAcceptsSubmission(course);
+            return;
         }
         if (!uploaderRunsThePractical)
         {
@@ -415,32 +422,53 @@ public sealed class Enrollment
     /// evaluation, and one recording is the evidence of one evaluation.
     /// </summary>
     public PracticalEvaluation EvaluatePractical(Course course, long evaluatorId, IReadOnlyList<ChecklistMark> marks,
-        IReadOnlyCollection<long> checklistItemIds, PracticalVideo? video, DateTimeOffset now)
+        IReadOnlyCollection<long> checklistItemIds, PracticalVideo? video, DateTimeOffset now,
+        PracticalSubmission? submission = null, string? comment = null)
     {
         if (evaluatorId == UserId)
         {
             throw DomainException.Forbidden("BR-14", "A trainee can never evaluate or certify themselves.");
         }
         EnsurePracticalIsOpen(course);
+        EnsureNothingAwaitsReview();
+        comment = string.IsNullOrWhiteSpace(comment) ? null : comment.Trim();
+        new FieldErrors().MaxLength("comment", comment, 1000).ThrowIfAny();
 
-        if (video is null)
+        if (submission is not null)
+        {
+            // Grading what the trainee handed in: the submission is the evidence, with its recording if it has one.
+            if (!_practicalSubmissions.Contains(submission) || !submission.IsOpen)
+            {
+                throw DomainException.RuleViolation(PracticalSubmission.Rule,
+                    "That submission is not waiting to be graded on this enrolment.",
+                    details: new ErrorDetail("submissionId", "is not an open submission of this enrolment"));
+            }
+            video = submission.Video;
+        }
+        else if (OpenSubmission() is not null)
+        {
+            throw DomainException.RuleViolation(PracticalSubmission.Rule,
+                "The trainee handed in a practical that is waiting to be graded: grade that submission.",
+                details: new ErrorDetail("submissionId", "is required while a submission is open"));
+        }
+        else if (video is null)
         {
             throw DomainException.RuleViolation(PracticalVideo.Rule,
                 "A practical evaluation needs the recording of the practical. Upload it, then name it in the evaluation.",
                 details: new ErrorDetail("practicalVideoId", "is required"));
         }
-        if (!_practicalVideos.Contains(video) || video.UploadedAt < EnrolledAt)
+        if (video is not null && (!_practicalVideos.Contains(video) || video.UploadedAt < EnrolledAt))
         {
             throw DomainException.RuleViolation(PracticalVideo.Rule,
                 "That recording is not one of the present practical of this enrolment.",
                 details: new ErrorDetail("practicalVideoId", "is not a recording of this practical"));
         }
-        if (video.UploadedBy != evaluatorId)
+        if (submission is null && video?.UploadedBy != evaluatorId)
         {
             throw DomainException.Forbidden(PracticalVideo.Rule,
                 "A practical is evaluated by the trainer who ran it and uploaded its recording.");
         }
-        if (_practicalEvaluations.Any(evaluation => ReferenceEquals(evaluation.Video, video)))
+        if (video is not null && _practicalEvaluations.Any(evaluation => ReferenceEquals(evaluation.Video, video)))
         {
             throw DomainException.RuleViolation(PracticalVideo.Rule,
                 "That recording already belongs to an evaluation. Every practical has its own recording.",
@@ -462,9 +490,140 @@ public sealed class Enrollment
             .Check(marks.All(mark => mark.Note is null || mark.Note.Length <= 500), "items", "a note may have at most 500 characters")
             .ThrowIfAny();
 
-        var evaluation = new PracticalEvaluation(evaluatorId, marks, video, now);
+        var evaluation = new PracticalEvaluation(evaluatorId, marks, video, now, submission, comment);
         _practicalEvaluations.Add(evaluation);
+        submission?.MarkGraded(now);
         return evaluation;
+    }
+
+    // ---------------------------------------------------------------- practical submission and review
+
+    /// <summary>The submission handed in and not yet graded, if any.</summary>
+    public PracticalSubmission? OpenSubmission() => _practicalSubmissions.FirstOrDefault(s => s.IsOpen);
+
+    /// <summary>Where the enrolment stands on the way to its certificate.</summary>
+    public CertificationStage Stage() => State switch
+    {
+        EnrollmentState.Passed => CertificationStage.Certified,
+        EnrollmentState.Locked => CertificationStage.Locked,
+        EnrollmentState.Closed => CertificationStage.Closed,
+        EnrollmentState.Assigned or EnrollmentState.InProgress => CertificationStage.Learning,
+        _ when !HasPassedQuiz => CertificationStage.Quiz,
+        _ when LatestPractical() is { AwaitsReview: true } => CertificationStage.Review,
+        _ when OpenSubmission() is not null => CertificationStage.Grading,
+        _ => CertificationStage.Practical,
+    };
+
+    /// <summary>
+    /// Whether the trainee may hand in the practical now: the quiz is passed,
+    /// the enrolment is ELIGIBLE, and nothing they handed in is still waiting
+    /// for a trainer or for the Training Manager.
+    /// </summary>
+    public void EnsureAcceptsSubmission(Course course)
+    {
+        EnsurePracticalIsOpen(course);
+        if (!HasPassedQuiz)
+        {
+            throw DomainException.RuleViolation(PracticalSubmission.Rule,
+                "The practical is handed in after the quiz is passed.",
+                details: new ErrorDetail("quiz", "is not passed yet"));
+        }
+        if (OpenSubmission() is not null)
+        {
+            throw DomainException.RuleViolation(PracticalSubmission.Rule,
+                "A practical is already waiting for the trainer to grade it.",
+                details: new ErrorDetail("submission", "is already waiting to be graded"));
+        }
+        EnsureNothingAwaitsReview();
+    }
+
+    /// <summary>
+    /// The trainee hands in the practical: a self-assessment of every item of
+    /// the checklist, a recording of themselves doing it, or both. A trainer
+    /// grades it; the trainee never grades it (BR-14).
+    /// </summary>
+    public PracticalSubmission SubmitPractical(Course course, long traineeId, IReadOnlyList<SelfAssessmentItem> selfAssessment,
+        string? note, PracticalVideo? video, IReadOnlyCollection<long> checklistItemIds, DateTimeOffset now)
+    {
+        if (traineeId != UserId)
+        {
+            throw DomainException.Forbidden(PracticalSubmission.Rule, "A practical is handed in by the trainee of the enrolment.");
+        }
+        EnsureAcceptsSubmission(course);
+        note = string.IsNullOrWhiteSpace(note) ? null : note.Trim();
+
+        if (video is not null && (!_practicalVideos.Contains(video) || video.UploadedBy != UserId || video.UploadedAt < EnrolledAt
+                                  || _practicalSubmissions.Any(s => ReferenceEquals(s.Video, video))
+                                  || _practicalEvaluations.Any(e => ReferenceEquals(e.Video, video))))
+        {
+            throw DomainException.RuleViolation(PracticalSubmission.Rule,
+                "That recording is not a new recording you uploaded for this practical.",
+                details: new ErrorDetail("practicalVideoId", "is not a new recording of yours on this enrolment"));
+        }
+
+        var bySteps = course.RecipeVersionId is not null;
+        var claimed = selfAssessment.Select(item => item.ItemId()).ToList();
+        var errors = new FieldErrors()
+            .Check(video is not null || selfAssessment.Count > 0, "selfAssessment",
+                "hand in a self-assessment, a recording, or both")
+            .MaxLength("note", note, 1000);
+        if (selfAssessment.Count > 0)
+        {
+            errors
+                .Check(selfAssessment.All(item => bySteps
+                        ? item is { RecipeStepId: not null, LessonId: null }
+                        : item is { LessonId: not null, RecipeStepId: null }),
+                    "selfAssessment", bySteps ? "every item is named by its recipeStepId" : "every item is named by its lessonId")
+                .Check(claimed.Distinct().Count() == claimed.Count, "selfAssessment", "names the same item more than once")
+                .Check(claimed.All(checklistItemIds.Contains), "selfAssessment", "names an item that is not on the practical checklist")
+                .Check(checklistItemIds.All(claimed.Contains), "selfAssessment", "must cover every item of the practical checklist")
+                .Check(selfAssessment.All(item => item.Note is null || item.Note.Length <= 500), "selfAssessment",
+                    "a note may have at most 500 characters");
+        }
+        errors.ThrowIfAny();
+
+        var submission = new PracticalSubmission(traineeId, selfAssessment, note, video, now);
+        _practicalSubmissions.Add(submission);
+        return submission;
+    }
+
+    /// <summary>
+    /// The Training Manager approves or rejects the passed practical that
+    /// awaits review. Approval lets <see cref="TryCertify"/> issue the
+    /// certificate; a rejection, which needs a reason, sends the trainee
+    /// back to hand in the practical again.
+    /// </summary>
+    public PracticalEvaluation ReviewPractical(long evaluationId, long reviewerId, bool approve, string? note,
+        DateTimeOffset now)
+    {
+        if (reviewerId == UserId)
+        {
+            throw DomainException.Forbidden("BR-14", "A trainee can never approve their own practical.");
+        }
+        var evaluation = LatestPractical();
+        if (State != EnrollmentState.Eligible || evaluation is null || evaluation.Id != evaluationId || !evaluation.AwaitsReview)
+        {
+            throw DomainException.RuleViolation("PRACTICAL_REVIEW",
+                "Only the latest passed practical that is waiting for approval can be reviewed.");
+        }
+        note = string.IsNullOrWhiteSpace(note) ? null : note.Trim();
+        new FieldErrors()
+            .Check(approve || note is not null, "note", "a rejection needs a reason for the trainee")
+            .MaxLength("note", note, 1000)
+            .ThrowIfAny();
+
+        evaluation.Review(approve, reviewerId, note, now);
+        return evaluation;
+    }
+
+    private void EnsureNothingAwaitsReview()
+    {
+        if (LatestPractical() is { AwaitsReview: true })
+        {
+            throw DomainException.RuleViolation("PRACTICAL_REVIEW",
+                "A passed practical is waiting for the Training Manager's approval.",
+                details: new ErrorDetail("review", "is pending"));
+        }
     }
 
     private void EnsurePracticalIsOpen(Course course)
@@ -495,7 +654,8 @@ public sealed class Enrollment
         if (course.Id != CourseId) throw new ArgumentException("Not the course of this enrolment.", nameof(course));
         if (State != EnrollmentState.Eligible) return null;
         if (_modules.Any(module => !module.IsComplete)) return null;
-        if (!HasPassedQuiz || LatestPractical() is not { Passed: true }) return null;
+        // The practical counts once the Training Manager approved it.
+        if (!HasPassedQuiz || LatestPractical() is not { Passed: true, ReviewStatus: PracticalReviewStatus.Approved }) return null;
 
         var ofThisCourse = certificatesOfUser.Where(c => c.UserId == UserId && c.CourseId == CourseId).ToList();
         var certificate = ofThisCourse.SingleOrDefault(c => c.RecipeVersionId == course.RecipeVersionId);

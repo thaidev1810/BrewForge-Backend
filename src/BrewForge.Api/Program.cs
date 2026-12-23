@@ -95,6 +95,13 @@ await using (var media = app.Services.CreateAsyncScope())
 }
 
 app.UseForwardedHeaders();
+// Generated text (diagnostics, hints, reasons) follows the language the frontend asks for.
+app.Use(async (context, next) =>
+{
+    BrewForge.Application.Common.Lang.IsEnglish = context.Request.Headers.AcceptLanguage.ToString()
+        .TrimStart().StartsWith("en", StringComparison.OrdinalIgnoreCase);
+    await next();
+});
 app.UseMiddleware<ErrorEnvelopeMiddleware>();
 app.UseStatusCodePages(statusCode => ErrorEnvelope.WriteAsync(statusCode.HttpContext,
     statusCode.HttpContext.Response.StatusCode,

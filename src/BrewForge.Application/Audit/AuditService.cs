@@ -13,7 +13,7 @@ using Microsoft.EntityFrameworkCore;
 namespace BrewForge.Application.Audit;
 
 public sealed record AuditEntryDto(long Id, long? UserId, string? Username, string EntityType, long EntityId,
-    string Action, JsonElement? Payload, DateTimeOffset CreatedAt);
+    string Action, JsonElement? Payload, DateTimeOffset CreatedAt, string? EntityLabel = null);
 
 public sealed record PersonDto(long Id, string Username, string FullName, RoleName Role);
 
@@ -176,12 +176,110 @@ public sealed class AuditService(IBrewForgeDbContext db)
         var userIds = entries.Select(e => e.UserId).OfType<long>().Distinct().ToList();
         var usernames = await db.Users.AsNoTracking().IgnoreQueryFilters().Where(u => userIds.Contains(u.Id))
             .ToDictionaryAsync(u => u.Id, u => u.Username, cancellationToken);
+        var labels = await LabelsAsync(entries, cancellationToken);
 
         return
         [
             .. entries.Select(e => new AuditEntryDto(e.Id, e.UserId,
                 e.UserId is { } id ? usernames.GetValueOrDefault(id) : null, e.EntityType, e.EntityId, e.Action,
-                e.PayloadJson is null ? null : JsonSerializer.Deserialize<JsonElement>(e.PayloadJson), e.CreatedAt)),
+                e.PayloadJson is null ? null : JsonSerializer.Deserialize<JsonElement>(e.PayloadJson), e.CreatedAt,
+                labels.GetValueOrDefault((e.EntityType, e.EntityId)))),
         ];
+    }
+
+    /// <summary>
+    /// A readable name for the record each entry is about ("Cà phê sữa đá · B01" rather than
+    /// "ServingAvailability #26"), looked up in one query per kind of record on the page.
+    /// </summary>
+    private async Task<Dictionary<(string, long), string>> LabelsAsync(IReadOnlyList<AuditLog> entries,
+        CancellationToken ct)
+    {
+        var result = new Dictionary<(string, long), string>();
+        List<long> Ids(params string[] types) =>
+            [.. entries.Where(e => types.Contains(e.EntityType)).Select(e => e.EntityId).Distinct()];
+        void Put(string type, IEnumerable<KeyValuePair<long, string>> pairs)
+        {
+            foreach (var (id, label) in pairs) result[(type, id)] = label;
+        }
+
+        var branchNames = new Dictionary<long, string>();
+        async Task<string> BranchAsync(long id)
+        {
+            if (branchNames.Count == 0)
+            {
+                branchNames = await db.Branches.AsNoTracking().IgnoreQueryFilters()
+                    .ToDictionaryAsync(b => b.Id, b => b.Name, ct);
+            }
+            return branchNames.GetValueOrDefault(id) ?? $"#{id}";
+        }
+
+        if (Ids(AuditEntities.User) is { Count: > 0 } users)
+        {
+            Put(AuditEntities.User, await db.Users.AsNoTracking().IgnoreQueryFilters().Where(u => users.Contains(u.Id))
+                .ToDictionaryAsync(u => u.Id, u => $"{u.FullName} (@{u.Username})", ct));
+        }
+        if (Ids(AuditEntities.Branch) is { Count: > 0 } branches)
+        {
+            Put(AuditEntities.Branch, await db.Branches.AsNoTracking().IgnoreQueryFilters().Where(b => branches.Contains(b.Id))
+                .ToDictionaryAsync(b => b.Id, b => b.Name, ct));
+        }
+        if (Ids(AuditEntities.Ingredient) is { Count: > 0 } ingredients)
+        {
+            Put(AuditEntities.Ingredient, await db.Ingredients.AsNoTracking().IgnoreQueryFilters().Where(i => ingredients.Contains(i.Id))
+                .ToDictionaryAsync(i => i.Id, i => i.Name, ct));
+        }
+        if (Ids(AuditEntities.Category) is { Count: > 0 } categories)
+        {
+            Put(AuditEntities.Category, await db.Categories.AsNoTracking().IgnoreQueryFilters().Where(c => categories.Contains(c.Id))
+                .ToDictionaryAsync(c => c.Id, c => c.Name, ct));
+        }
+        if (Ids(AuditEntities.StandardEquipment) is { Count: > 0 } equipment)
+        {
+            Put(AuditEntities.StandardEquipment, await db.StandardEquipment.AsNoTracking().IgnoreQueryFilters()
+                .Where(x => equipment.Contains(x.Id)).ToDictionaryAsync(x => x.Id, x => x.EquipmentClass, ct));
+        }
+        if (Ids(AuditEntities.Recipe) is { Count: > 0 } recipes)
+        {
+            Put(AuditEntities.Recipe, await db.Recipes.AsNoTracking().IgnoreQueryFilters().Where(r => recipes.Contains(r.Id))
+                .ToDictionaryAsync(r => r.Id, r => r.Name, ct));
+        }
+        if (Ids(AuditEntities.RecipeVersion) is { Count: > 0 } versions)
+        {
+            Put(AuditEntities.RecipeVersion, await db.RecipeVersions.AsNoTracking().IgnoreQueryFilters()
+                .Where(v => versions.Contains(v.Id))
+                .Join(db.Recipes.IgnoreQueryFilters(), v => v.RecipeId, r => r.Id, (v, r) => new { v.Id, r.RecipeCode, r.Name, v.VersionNo })
+                .ToDictionaryAsync(x => x.Id, x => $"{x.Name} v{x.VersionNo}", ct));
+        }
+        if (Ids(AuditEntities.Course) is { Count: > 0 } courses)
+        {
+            Put(AuditEntities.Course, await db.Courses.AsNoTracking().IgnoreQueryFilters().Where(c => courses.Contains(c.Id))
+                .ToDictionaryAsync(c => c.Id, c => c.Title, ct));
+        }
+        if (Ids(AuditEntities.BranchLaunchStatus, "ServingAvailability") is { Count: > 0 } launches)
+        {
+            var rows = await db.BranchLaunchStatuses.AsNoTracking().IgnoreQueryFilters().Where(l => launches.Contains(l.Id))
+                .Join(db.Recipes.IgnoreQueryFilters(), l => l.RecipeId, r => r.Id, (l, r) => new { l.Id, l.BranchId, r.Name })
+                .ToListAsync(ct);
+            foreach (var row in rows)
+            {
+                var label = $"{row.Name} · {await BranchAsync(row.BranchId)}";
+                result[(AuditEntities.BranchLaunchStatus, row.Id)] = label;
+                result[("ServingAvailability", row.Id)] = label;
+            }
+        }
+        if (Ids("BranchAsset") is { Count: > 0 } assets)
+        {
+            var rows = await db.BranchAssets.AsNoTracking().IgnoreQueryFilters().Where(a => assets.Contains(a.Id))
+                .Select(a => new { a.Id, a.AssetCode, a.EquipmentClass, a.BranchId }).ToListAsync(ct);
+            foreach (var row in rows) result[("BranchAsset", row.Id)] = $"{row.EquipmentClass} · {await BranchAsync(row.BranchId)}";
+        }
+        if (Ids("StockLot") is { Count: > 0 } lots)
+        {
+            var rows = await db.StockLots.AsNoTracking().IgnoreQueryFilters().Where(l => lots.Contains(l.Id))
+                .Join(db.Ingredients.IgnoreQueryFilters(), l => l.IngredientId, i => i.Id, (l, i) => new { l.Id, l.LotCode, i.Name, l.BranchId })
+                .ToListAsync(ct);
+            foreach (var row in rows) result[("StockLot", row.Id)] = $"{row.Name} · {await BranchAsync(row.BranchId)}";
+        }
+        return result;
     }
 }

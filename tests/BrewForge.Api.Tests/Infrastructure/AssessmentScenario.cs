@@ -116,15 +116,39 @@ public static class AssessmentScenario
         });
     }
 
-    /// <summary>Quiz passed, practical passed: returns the certificate that follows.</summary>
+    /// <summary>The Training Manager approves (or rejects, with a note) a passed practical.</summary>
+    public static async Task<HttpResponseMessage> ReviewPracticalAsync(this BrewForgeApiFactory factory,
+        long evaluationId, bool approve = true, string? note = null, string reviewer = TestUsers.TrainingManager)
+    {
+        using var client = await factory.ClientForAsync(reviewer);
+        return await client.PostAsJsonAsync($"/api/v1/practical-evaluations/{evaluationId}/{(approve ? "approve" : "reject")}",
+            new { note });
+    }
+
+    /// <summary>The practical status of the enrolment as a trainer sees it.</summary>
+    public static async Task<JsonElement> PracticalStatusAsync(this BrewForgeApiFactory factory, EligibleLearner learner)
+    {
+        using var trainer = await factory.ClientForAsync(TestUsers.Trainer);
+        return await (await trainer.GetAsync($"{learner.Url}/practical")).ShouldBeAsync(HttpStatusCode.OK);
+    }
+
+    /// <summary>The trainer's verdict, approved by the Training Manager: returns the certificate id.</summary>
+    public static async Task<long> ApprovePracticalAsync(this BrewForgeApiFactory factory, EligibleLearner learner,
+        JsonElement evaluation)
+    {
+        await (await factory.ReviewPracticalAsync(evaluation.Id())).ShouldBeAsync(HttpStatusCode.OK);
+        return (await factory.PracticalStatusAsync(learner)).GetProperty("certificateId").GetInt64();
+    }
+
+    /// <summary>Quiz passed, practical passed and approved: returns the certificate that follows.</summary>
     public static async Task<JsonElement> CertifyThroughTheCourseAsync(this BrewForgeApiFactory factory,
         EligibleLearner learner)
     {
         await (await factory.AttemptQuizAsync(learner)).ShouldBeAsync(HttpStatusCode.OK);
         var evaluation = await (await factory.EvaluatePracticalAsync(learner)).ShouldBeAsync(HttpStatusCode.OK);
+        var certificateId = await factory.ApprovePracticalAsync(learner, evaluation);
 
         using var trainer = await factory.ClientForAsync(TestUsers.Trainer);
-        return await (await trainer.GetAsync($"{Certificates}/{evaluation.GetProperty("certificateId").GetInt64()}"))
-            .ShouldBeAsync(HttpStatusCode.OK);
+        return await (await trainer.GetAsync($"{Certificates}/{certificateId}")).ShouldBeAsync(HttpStatusCode.OK);
     }
 }

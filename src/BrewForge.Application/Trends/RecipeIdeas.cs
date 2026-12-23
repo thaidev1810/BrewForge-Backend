@@ -33,6 +33,26 @@ public static class RecipeIdeas
     private static IdeaStep S(string action, string? equipment, string? gate, int seconds,
         params IdeaIngredient[] uses) => new(action, equipment, gate, seconds, uses);
 
+
+    /// <summary>English name and pitch of each idea, for clients that ask for English. The draft recipe itself stays as written.</summary>
+    public static readonly IReadOnlyDictionary<string, (string Name, string Pitch)> English = new Dictionary<string, (string, string)>
+    {
+        ["MATCHA-DUA-XAY"] = ("Coconut matcha frappé", "Matcha is rising and coconut cools down summer; blended for takeaway."),
+        ["TRA-DEN-CHANH-SA"] = ("Black tea with lemon & lemongrass", "Clean sour notes and low cost, made for hot and humid days."),
+        ["OLONG-DAO-COLDBREW"] = ("Cold-brew oolong with pink peach", "Cold brew is less bitter, and pink peach makes it photogenic."),
+        ["CA-PHE-KEM"] = ("Phin coffee with whipped cream", "Rides the cream/salted-cream coffee trend with ingredients already in stock."),
+        ["BAC-XIU-DUA"] = ("Coconut bạc xỉu", "A familiar bạc xỉu with coconut for summer."),
+        ["TRA-SUA-KHOI-NONG"] = ("Hot smoky B'Lao milk tea", "Smoky tea and hot milk for the monsoon months."),
+        ["LATTE-PHONG-LAN-VANI"] = ("Vanilla orchid latte", "Easy vanilla notes that reach guests who do not drink coffee."),
+        ["CASCARA-CHANH-XANH"] = ("Cascara with lime", "Uses coffee cherry husks, a sustainability story with a light sour taste."),
+        ["TRA-VAI-THACH"] = ("Lychee tea with jelly", "Lychee is in season May to July; an easy fruit drink to sell."),
+        ["OLONG-MAT-NHAN-SUA"] = ("Hot longan-honey oolong milk tea", "Warm longan-honey sweetness that suits the Tết mood."),
+        ["TRA-DEN-KEM-MAY"] = ("Black tea with matcha cloud cream", "A two-tone cloud cream layer made for social media."),
+        ["AMERICANO-CAM-BUOI"] = ("Orange-pomelo americano", "A cool, low-calorie fruit coffee for office customers."),
+        ["TRA-SUA-NHAI-TRAN-CHAU-NONG"] = ("Hot jasmine milk tea with pearls", "The hot version of a familiar milk tea for the cold season."),
+        ["OLONG-XUAN-DAO-HONG"] = ("Spring oolong with pink peach", "Pink peach is the colour of Tết; spring oolong smells of flowers."),
+    };
+
     public static readonly IReadOnlyList<RecipeIdea> All =
     [
         new("MATCHA-DUA-XAY", "Matcha dừa đá xay", RecipeCategory.Tea, false, ["SUMMER"],

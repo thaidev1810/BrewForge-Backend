@@ -52,6 +52,7 @@ public static class DependencyInjection
         services.AddScoped<TrainingClassService>();
         services.AddScoped<LearningService>();
         services.AddScoped<AssessmentService>();
+        services.AddScoped<PracticalFlowService>();
         services.AddScoped<ExamService>();
         services.AddScoped<LaunchReadinessService>();
         services.AddScoped<LaunchHistory>();

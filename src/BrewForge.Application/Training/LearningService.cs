@@ -117,6 +117,7 @@ public sealed class LearningService(IBrewForgeDbContext db, CourseService course
         var enrollment = await db.Enrollments
                              .Include(e => e.Modules).Include(e => e.QuizAttempts)
                              .Include(e => e.PracticalEvaluations).Include(e => e.PracticalVideos)
+                             .Include(e => e.PracticalSubmissions)
                              .SingleOrDefaultAsync(e => e.Id == id, cancellationToken)
                          ?? throw DomainException.NotFound("Enrolment", id);
 

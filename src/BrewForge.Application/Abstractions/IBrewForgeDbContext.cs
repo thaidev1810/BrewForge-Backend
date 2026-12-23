@@ -54,6 +54,7 @@ public interface IBrewForgeDbContext
     DbSet<Enrollment> Enrollments { get; }
     DbSet<Attendance> Attendances { get; }
     DbSet<PracticalVideo> PracticalVideos { get; }
+    DbSet<PracticalSubmission> PracticalSubmissions { get; }
     DbSet<Certificate> Certificates { get; }
     DbSet<BranchLaunchStatus> BranchLaunchStatuses { get; }
     DbSet<SalesRecord> SalesRecords { get; }

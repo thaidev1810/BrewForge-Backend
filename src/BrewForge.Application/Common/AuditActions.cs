@@ -60,6 +60,9 @@ public static class AuditActions
     public const string PracticalEvaluation = "PRACTICAL_EVALUATION";
     public const string UploadPracticalVideo = "UPLOAD_PRACTICAL_VIDEO";
     public const string IssueCertificate = "ISSUE_CERTIFICATE";
+    public const string SubmitPractical = "SUBMIT_PRACTICAL";
+    public const string ApprovePractical = "APPROVE_PRACTICAL";
+    public const string RejectPractical = "REJECT_PRACTICAL";
 
     public const string CorrectSales = "CORRECT_SALES";
     public const string ReplaceSales = "REPLACE_SALES";

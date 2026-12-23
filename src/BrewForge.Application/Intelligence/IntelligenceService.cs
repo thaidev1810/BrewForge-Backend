@@ -436,48 +436,48 @@ public sealed class IntelligenceService(IBrewForgeDbContext db, TimeProvider clo
         if (recipe.Category == RecipeCategory.Tea && waterTempC > 95.0)
         {
             diagnostics.Add(new("HIGH", "SENS-TEA-SCALD", "WaterTempC",
-                $"Nhiệt độ nước {waterTempC:0.#}°C vượt ngưỡng tối ưu cho dòng trà ({defaultWaterTemp:0.#}°C), làm chiết xuất dư tanin gây chát gắt và bay mất hương hoa/trà.",
-                "Giảm nhiệt độ nước ủ về 80-92°C tùy loại trà để giữ vị ngọt hậu và hương thơm thanh."));
+                Lang.T($"Nhiệt độ nước {waterTempC:0.#}°C vượt ngưỡng tối ưu cho dòng trà ({defaultWaterTemp:0.#}°C), làm chiết xuất dư tanin gây chát gắt và bay mất hương hoa/trà.", $"Water at {waterTempC:0.#}°C is above the optimum for this tea ({defaultWaterTemp:0.#}°C): it over-extracts tannins, tastes harsh and loses its floral aroma."),
+                Lang.T("Giảm nhiệt độ nước ủ về 80-92°C tùy loại trà để giữ vị ngọt hậu và hương thơm thanh.", "Bring the steeping water down to 80-92°C, depending on the tea, to keep the sweet finish and clean aroma.")));
         }
         else if (waterTempC < defaultWaterTemp - 7.0)
         {
             diagnostics.Add(new("MEDIUM", "SENS-UNDER-TEMP", "WaterTempC",
-                $"Nhiệt độ nước {waterTempC:0.#}°C thấp hơn chuẩn {defaultWaterTemp:0.#}°C làm chiết xuất thiếu chất hòa tan, vị nhạt và loãng.",
-                $"Nâng nhiệt độ nước về khoảng {defaultWaterTemp - 2:0.#}-{defaultWaterTemp + 2:0.#}°C."));
+                Lang.T($"Nhiệt độ nước {waterTempC:0.#}°C thấp hơn chuẩn {defaultWaterTemp:0.#}°C làm chiết xuất thiếu chất hòa tan, vị nhạt và loãng.", $"Water at {waterTempC:0.#}°C is below the {defaultWaterTemp:0.#}°C standard: it under-extracts, so the drink tastes flat and thin."),
+                Lang.T($"Nâng nhiệt độ nước về khoảng {defaultWaterTemp - 2:0.#}-{defaultWaterTemp + 2:0.#}°C.", $"Raise the water to about {defaultWaterTemp - 2:0.#}-{defaultWaterTemp + 2:0.#}°C.")));
         }
 
         if (hasEspresso && (extractionSeconds < 22.0 || extractionSeconds > 34.0))
         {
             diagnostics.Add(new("HIGH", "SENS-ESP-FLOW", "ExtractionSeconds",
-                $"Thời gian chiết xuất Espresso ({extractionSeconds:0.#}s) lệch khỏi cửa sổ chuẩn 24-32s -> dễ bị {(extractionSeconds < 22 ? "chua gắt do under-extraction" : "đắng cháy và mất crema mượt")}.",
-                "Hiệu chỉnh độ mịn máy xay COFFEE_GRINDER (bước +/- 0.3 nấc) để shot chảy đạt chuẩn 26-30 giây."));
+                Lang.T($"Thời gian chiết xuất Espresso ({extractionSeconds:0.#}s) lệch khỏi cửa sổ chuẩn 24-32s -> dễ bị {(extractionSeconds < 22 ? "chua gắt do under-extraction" : "đắng cháy và mất crema mượt")}.", $"Espresso extraction time ({extractionSeconds:0.#}s) is outside the 24-32s window, so the shot turns {(extractionSeconds < 22 ? "sour (under-extracted)" : "burnt and bitter with thin crema")}."),
+                Lang.T("Hiệu chỉnh độ mịn máy xay COFFEE_GRINDER (bước +/- 0.3 nấc) để shot chảy đạt chuẩn 26-30 giây.", "Adjust the COFFEE_GRINDER fineness (+/- 0.3 steps) so the shot runs 26-30 seconds.")));
         }
 
         if (isHotDrink && hasMilk && milkSteamTempC > 68.0)
         {
             diagnostics.Add(new("HIGH", "SENS-MILK-DENATURE", "MilkSteamTempC",
-                $"Nhiệt độ đánh sữa {milkSteamTempC:0.#}°C vượt ngưỡng 68°C làm biến tính protein sữa, vỡ cấu trúc bọt microfoam và tạo mùi khét.",
-                "Ngắt vòi hơi tại 58°C (quán tính nhiệt sẽ dừng ở 62-64°C) để đạt độ béo ngọt tối ưu."));
+                Lang.T($"Nhiệt độ đánh sữa {milkSteamTempC:0.#}°C vượt ngưỡng 68°C làm biến tính protein sữa, vỡ cấu trúc bọt microfoam và tạo mùi khét.", $"Steaming milk to {milkSteamTempC:0.#}°C is above 68°C: milk proteins denature, the microfoam breaks and it smells scorched."),
+                Lang.T("Ngắt vòi hơi tại 58°C (quán tính nhiệt sẽ dừng ở 62-64°C) để đạt độ béo ngọt tối ưu.", "Stop the steam wand at 58°C (carry-over heat ends at 62-64°C) for the sweetest, creamiest milk.")));
         }
 
         if (brix > 15.5 || sweetness > 88.0)
         {
             diagnostics.Add(new("MEDIUM", "SENS-BRIX-HIGH", "SugarLevelPct",
-                $"Độ ngọt Brix ước tính {brix:0.##}°Bx vượt ngưỡng cân bằng vị giác, che lấp hậu vị trà/cà phê nguyên bản.",
-                "Giảm mức đường xuống 75-85% hoặc giảm 5 ml syrup để tôn hương vị nền."));
+                Lang.T($"Độ ngọt Brix ước tính {brix:0.##}°Bx vượt ngưỡng cân bằng vị giác, che lấp hậu vị trà/cà phê nguyên bản.", $"Estimated sweetness of {brix:0.##}°Bx is past the balance point and masks the tea/coffee finish."),
+                Lang.T("Giảm mức đường xuống 75-85% hoặc giảm 5 ml syrup để tôn hương vị nền.", "Lower sugar to 75-85% or use 5 ml less syrup to let the base flavour through.")));
         }
         else if (sugarLevelPct < 45.0 && bitterness > 70.0)
         {
             diagnostics.Add(new("LOW", "SENS-BITTER-UNMASKED", "SugarLevelPct",
-                "Độ ngọt giảm sâu trong khi nền trà/cà phê đậm đặc khiến cảm giác đắng hậu vị tăng cao.",
-                "Cân đối lại thời gian chiết xuất ngắn hơn 10% nếu khách chọn mức đường thấp."));
+                Lang.T("Độ ngọt giảm sâu trong khi nền trà/cà phê đậm đặc khiến cảm giác đắng hậu vị tăng cao.", "Sugar is very low against a strong tea/coffee base, so the bitter finish stands out."),
+                Lang.T("Cân đối lại thời gian chiết xuất ngắn hơn 10% nếu khách chọn mức đường thấp.", "Shorten extraction by about 10% when the guest picks low sugar.")));
         }
 
         if (diagnostics.Count == 0)
         {
             diagnostics.Add(new("OK", "SENS-OPTIMAL-WINDOW", "ExtractionWindow",
-                "Các thông số nhiệt độ, thời gian chiết xuất và cân bằng vị giác đều nằm trong vùng vàng chuẩn của BrewForge.",
-                "Duy trì đúng thông số SOP hiện tại và tuân thủ Technique Gate khi thao tác."));
+                Lang.T("Các thông số nhiệt độ, thời gian chiết xuất và cân bằng vị giác đều nằm trong vùng vàng chuẩn của BrewForge.", "Temperature, extraction time and taste balance are all inside the BrewForge golden window."),
+                Lang.T("Duy trì đúng thông số SOP hiện tại và tuân thủ Technique Gate khi thao tác.", "Keep to the current SOP parameters and follow the Technique Gate.")));
         }
 
         var unitCogs = Math.Round(ingredientCostVnd + art.Catalog.PackagingCostPerCupVnd
@@ -488,15 +488,15 @@ public sealed class IntelligenceService(IBrewForgeDbContext db, TimeProvider clo
             : Math.Ceiling(unitCogs / 0.36m / 1000m) * 1000m;
         var marginPct = sellingPrice > 0m ? Math.Round((double)((sellingPrice - unitCogs) / sellingPrice) * 100.0, 2) : 0.0;
 
-        hints.Add($"Thời gian thao tác trực tiếp tại quầy ~{activePrepSec}s (chi phí nhân công {activePrepSec * art.Catalog.LaborCostPerActiveSecondVnd:N0} đ/ly).");
-        hints.Add($"Giới hạn tươi tối đa theo BR-11 là {minShelfHours} giờ — cần gắn tem giờ pha trên bình chứa.");
+        hints.Add(Lang.T($"Thời gian thao tác trực tiếp tại quầy ~{activePrepSec}s (chi phí nhân công {activePrepSec * art.Catalog.LaborCostPerActiveSecondVnd:N0} đ/ly).", $"Hands-on time at the counter ~{activePrepSec}s (labour {activePrepSec * art.Catalog.LaborCostPerActiveSecondVnd:N0} đ per cup)."));
+        hints.Add(Lang.T($"Giới hạn tươi tối đa theo BR-11 là {minShelfHours} giờ — cần gắn tem giờ pha trên bình chứa.", $"Maximum freshness under BR-11 is {minShelfHours} h: label the batch container with its prep time."));
         if (marginPct < 60.0)
         {
-            hints.Add($"Biên lợi nhuận gộp hiện tại ({marginPct:0.#}%) thấp hơn mục tiêu 62%: khuyến nghị xem xét định giá {recommendedPrice:N0} đ hoặc tối ưu hao hụt mẻ.");
+            hints.Add(Lang.T($"Biên lợi nhuận gộp hiện tại ({marginPct:0.#}%) thấp hơn mục tiêu 62%: khuyến nghị xem xét định giá {recommendedPrice:N0} đ hoặc tối ưu hao hụt mẻ.", $"Gross margin ({marginPct:0.#}%) is below the 62% target: consider pricing at {recommendedPrice:N0} đ or cutting batch waste."));
         }
         else
         {
-            hints.Add($"Biên lợi nhuận gộp đạt {marginPct:0.#}% với điểm hài hòa cảm quan {overallHarmony:0.#}/100.");
+            hints.Add(Lang.T($"Biên lợi nhuận gộp đạt {marginPct:0.#}% với điểm hài hòa cảm quan {overallHarmony:0.#}/100.", $"Gross margin is {marginPct:0.#}% with a sensory harmony score of {overallHarmony:0.#}/100."));
         }
 
         return new SensoryProfileDto(
@@ -1194,7 +1194,7 @@ public sealed class IntelligenceService(IBrewForgeDbContext db, TimeProvider clo
                     ing.ShelfLifeHours,
                     ing.SpoilageRisk,
                     recBatches,
-                    $"Chia {recBatches} mẻ/ngày (mỗi {intervalHours:0.#}h làm mới theo BR-11)",
+                    Lang.T($"Chia {recBatches} mẻ/ngày (mỗi {intervalHours:0.#}h làm mới theo BR-11)", $"Split into {recBatches} batches a day (fresh every {intervalHours:0.#}h under BR-11)"),
                     monthlySav);
             })
             .ToList();
@@ -1202,16 +1202,16 @@ public sealed class IntelligenceService(IBrewForgeDbContext db, TimeProvider clo
         var recommendations = new List<OptimizationActionDto>
         {
             new("HIGH", "WASTE_CONTROL",
-                $"Chia lô sơ chế {batches} mẻ/ngày cho nguyên liệu ngắn hạn (BR-11 <= 4h)",
-                $"Giảm tỷ lệ hủy Trân châu, Sữa tươi, Whipping Cream và Matcha từ {baselineSpoilagePct:0.##}% xuống {optimizedSpoilagePct:0.##}%.",
+                Lang.T($"Chia lô sơ chế {batches} mẻ/ngày cho nguyên liệu ngắn hạn (BR-11 <= 4h)", $"Prep short-life ingredients in {batches} batches a day (BR-11 <= 4h)"),
+                Lang.T($"Giảm tỷ lệ hủy Trân châu, Sữa tươi, Whipping Cream và Matcha từ {baselineSpoilagePct:0.##}% xuống {optimizedSpoilagePct:0.##}%.", $"Cut spoilage of tapioca pearls, fresh milk, whipping cream and matcha from {baselineSpoilagePct:0.##}% to {optimizedSpoilagePct:0.##}%."),
                 Math.Max(0m, base30CogsWaste * (decimal)((baselineSpoilagePct - optimizedSpoilagePct) / 100.0))),
             new("HIGH", "PRICING_ELASTICITY",
-                priceChange == 0 ? "Áp dụng định giá tối ưu theo độ co giãn cầu (-1.15)" : $"Điều chỉnh giá bán {request.PriceChangePct:+0.#;-0.#;0}%",
-                $"Dự báo biến động lượng khách {demandChangePct:+0.#;-0.#;0}%, tối ưu tổng đóng góp doanh thu 30 ngày đạt {opt30Rev:N0} đ.",
+                priceChange == 0 ? Lang.T("Áp dụng định giá tối ưu theo độ co giãn cầu (-1.15)", "Apply optimal pricing for demand elasticity (-1.15)") : Lang.T($"Điều chỉnh giá bán {request.PriceChangePct:+0.#;-0.#;0}%", $"Change price by {request.PriceChangePct:+0.#;-0.#;0}%"),
+                Lang.T($"Dự báo biến động lượng khách {demandChangePct:+0.#;-0.#;0}%, tối ưu tổng đóng góp doanh thu 30 ngày đạt {opt30Rev:N0} đ.", $"Forecast customer change {demandChangePct:+0.#;-0.#;0}%, bringing 30-day revenue to {opt30Rev:N0} đ."),
                 Math.Max(0m, opt30Rev - base30Rev)),
             new("MEDIUM", "BOM_SOURCING",
-                "Đàm phán hợp đồng cung ứng sỉ Trà Oolong / Cà phê hạt & kiểm soát định lượng BR-10",
-                "Tiết kiệm 1.5% - 2.5% giá vốn nguyên liệu trực tiếp mà không làm giảm điểm cảm quan SensoryTwin.",
+                Lang.T("Đàm phán hợp đồng cung ứng sỉ Trà Oolong / Cà phê hạt & kiểm soát định lượng BR-10", "Negotiate wholesale supply for oolong tea / coffee beans and enforce BR-10 dosing"),
+                Lang.T("Tiết kiệm 1.5% - 2.5% giá vốn nguyên liệu trực tiếp mà không làm giảm điểm cảm quan SensoryTwin.", "Save 1.5%-2.5% of direct ingredient cost without lowering the SensoryTwin score."),
                 Math.Round(base30CogsWaste * bulkSourcingSavingsRate, 0)),
         };
 

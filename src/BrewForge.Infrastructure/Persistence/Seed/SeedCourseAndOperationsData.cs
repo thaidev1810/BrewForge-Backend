@@ -1200,7 +1200,7 @@ internal static class SeedCourseAndOperationsData
             if (!courses.TryGetValue(code, out var course)) continue;
             if (existingCerts.Any(c => c.UserId == trainerId && c.CourseId == course.Id && c.IsValid)) continue;
 
-            var cert = await CertifyUserOnCourseAsync(db, course, trainerId, trainingMgrId, null, rules,
+            var cert = await CertifyUserOnCourseAsync(db, course, trainerId, trainingMgrId, trainingMgrId, null, rules,
                 pastTime.AddDays(-2), sha, existingCerts, ct);
             if (cert is not null) existingCerts.Add(cert);
         }
@@ -1239,7 +1239,7 @@ internal static class SeedCourseAndOperationsData
                 var hasEn = await db.Enrollments.AnyAsync(e => e.UserId == tid && e.CourseId == c.Id, ct);
                 if (hasEn) continue;
 
-                var cert = await CertifyUserOnCourseAsync(db, c, tid, trainerId,
+                var cert = await CertifyUserOnCourseAsync(db, c, tid, trainerId, trainingMgrId,
                     code == "R01" && (tid == trainee1 || tid == trainee2) ? r01ClassId : null,
                     rules, pastTime, sha, existingCerts, ct);
                 if (cert is not null) existingCerts.Add(cert);
@@ -1322,6 +1322,7 @@ internal static class SeedCourseAndOperationsData
         Course course,
         long traineeId,
         long evaluatorId,
+        long reviewerId,
         long? classId,
         TrainingRules rules,
         DateTimeOffset when,
@@ -1354,7 +1355,9 @@ internal static class SeedCourseAndOperationsData
                 : new ChecklistMark(null, true, "Đạt yêu cầu quan sát thực hành", id))
             .ToList();
 
-        enrollment.EvaluatePractical(course, evaluatorId, marks, checklistIds, video, when);
+        var evaluation = enrollment.EvaluatePractical(course, evaluatorId, marks, checklistIds, video, when);
+        // The Training Manager approves the passed practical before the certificate is issued.
+        enrollment.ReviewPractical(evaluation.Id, reviewerId, approve: true, "Đã duyệt cấp chứng chỉ", when);
         var cert = enrollment.TryCertify(course, existingCerts, when);
         if (cert is not null)
         {

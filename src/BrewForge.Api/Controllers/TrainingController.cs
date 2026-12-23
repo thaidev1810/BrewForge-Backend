@@ -179,10 +179,10 @@ public sealed class EnrollmentsController(LearningService learning) : Controller
     /// <summary>
     /// The recording of the practical: <c>multipart/form-data</c> with one
     /// .mp4, .mov or .webm of at most 200 MB in the field <c>file</c>. Not in
-    /// the contract table. Uploaded by the trainer who runs the practical;
-    /// 403 BR-14 for the trainee.
+    /// the contract table. Uploaded by the trainer who runs the practical, or
+    /// by the trainee to hand in their own practical once the quiz is passed.
     /// </summary>
-    [HttpPost("enrollments/{id:long}/practical-videos"), Authorize(Policy = Policies.Trainer)]
+    [HttpPost("enrollments/{id:long}/practical-videos"), AuthorizeRoles(RoleName.Trainee, RoleName.Trainer)]
     [RequestSizeLimit(PracticalVideo.MaxBytes + 64 * 1024)]
     [Microsoft.AspNetCore.Http.Timeouts.DisableRequestTimeout]
     [RequestFormLimits(MultipartBodyLengthLimit = PracticalVideo.MaxBytes + 64 * 1024)]

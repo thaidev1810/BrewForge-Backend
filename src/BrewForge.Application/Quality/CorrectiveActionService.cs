@@ -90,6 +90,8 @@ public sealed class CorrectiveActionService(IBrewForgeDbContext db, ICurrentUser
                 join version in db.RecipeVersions.IgnoreQueryFilters() on audit.RecipeVersionId equals version.Id
                 where other.Id != action.Id && other.BranchId == audited.BranchId
                       && other.Status != CorrectiveActionStatus.Closed && version.RecipeId == recipeId
+                      // Only a failed critical item holds the sale; a non-critical action does not (BR-46).
+                      && audit.Items.Any(item => item.Critical && !item.Passed)
                 select other.Id)
             .AnyAsync(cancellationToken);
         if (stillHeld) return;

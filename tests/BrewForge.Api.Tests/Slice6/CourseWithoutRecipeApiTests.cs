@@ -42,8 +42,11 @@ public sealed class CourseWithoutRecipeApiTests(BrewForgeApiFactory factory)
         })).ShouldBeAsync(HttpStatusCode.OK);
 
         Assert.True(evaluation.GetProperty("passed").GetBoolean());
-        Assert.Equal("PASSED", evaluation.GetProperty("enrollmentState").GetString());
-        var certificate = await (await trainer.GetAsync($"{AssessmentScenario.Certificates}/{evaluation.GetProperty("certificateId").GetInt64()}"))
+        // Graded as passed, it waits for the Training Manager.
+        Assert.Equal("ELIGIBLE", evaluation.GetProperty("enrollmentState").GetString());
+        Assert.Equal("PENDING", evaluation.GetProperty("reviewStatus").GetString());
+        var certificateId = await factory.ApprovePracticalAsync(learner, evaluation);
+        var certificate = await (await trainer.GetAsync($"{AssessmentScenario.Certificates}/{certificateId}"))
             .ShouldBeAsync(HttpStatusCode.OK);
         Assert.Equal((learner.UserId, course.Id(), "VALID"), (certificate.GetProperty("userId").GetInt64(),
             certificate.GetProperty("courseId").GetInt64(), certificate.GetProperty("status").GetString()));

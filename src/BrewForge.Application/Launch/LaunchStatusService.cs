@@ -16,7 +16,8 @@ namespace BrewForge.Application.Launch;
 public sealed record BranchLaunchStatusDto(long Id, long BranchId, string? BranchCode, string? BranchName, long RecipeId,
     string? RecipeCode, string? RecipeName, RecipeOrigin? Origin, long? RecipeVersionId, int? VersionNo,
     LaunchStatus Status, int MinCertifiedStaff, int CertifiedCount, bool CoverageMet, int Shortfall,
-    DateTimeOffset? LiveSince, DateTimeOffset? BranchConfirmedAt = null);
+    DateTimeOffset? LiveSince, DateTimeOffset? BranchConfirmedAt = null, string? BranchConfirmedByName = null,
+    long? PilotId = null, string? PilotName = null, PilotState? PilotState = null, DateOnly? PilotEndDate = null);
 
 /// <summary>Where each drink stands at each branch (API contract section 10).</summary>
 public sealed class LaunchStatusService(IBrewForgeDbContext db, LaunchHistory history, LaunchReadinessService readiness,
@@ -37,6 +38,8 @@ public sealed class LaunchStatusService(IBrewForgeDbContext db, LaunchHistory hi
         var certified = await readiness.CertifiedCountAsync(launch.BranchId, launch.RecipeVersionId, cancellationToken);
         var now = clock.GetUtcNow();
         launch.ConfirmReadiness(currentUser.RequireUserId(), certified, now);
+        // The pilot keeps its own READY/PREPARING per branch: bring it in step with the count just made.
+        await readiness.RecomputePilotsAsync(launch.BranchId, launch.RecipeId, cancellationToken);
         db.Audit(AuditEntities.BranchLaunchStatus, () => launch.Id, AuditActions.ConfirmReadiness, new
         {
             launch.BranchId, launch.RecipeId, launch.RecipeVersionId, certifiedCount = certified, launch.MinCertifiedStaff,
@@ -75,6 +78,8 @@ public sealed class LaunchStatusService(IBrewForgeDbContext db, LaunchHistory hi
                      ?? throw DomainException.NotFound("Launch status", id);
         launch.Withdraw();
         history.RecordWithdrawal(launch);
+        // WF-04 stage 5: the branch stops entering sales for the drink from today; its managers are told.
+        await LaunchNotices.AnnounceWithdrawalAsync(db, launch, clock.GetUtcNow(), cancellationToken);
         await db.SaveChangesAsync(cancellationToken);
         return (await ToDtosAsync([launch], cancellationToken))[0];
     }
@@ -90,6 +95,22 @@ public sealed class LaunchStatusService(IBrewForgeDbContext db, LaunchHistory hi
             .ToDictionaryAsync(r => r.Id, r => new { r.RecipeCode, r.Name, r.Origin }, cancellationToken);
         var versionNos = await db.RecipeVersions.AsNoTracking().Where(v => versionIds.Contains(v.Id))
             .ToDictionaryAsync(v => v.Id, v => v.VersionNo, cancellationToken);
+        var confirmerIds = rows.Select(l => l.BranchConfirmedBy).OfType<long>().Distinct().ToList();
+        var confirmers = await db.Users.AsNoTracking().IgnoreQueryFilters().Where(u => confirmerIds.Contains(u.Id))
+            .ToDictionaryAsync(u => u.Id, u => u.FullName, cancellationToken);
+        // The pilot through which each drink opens at the branch: a RUNNING pilot of the bound version that
+        // the branch takes part in, or an ENDED one whose ROLLOUT opened the drink to the rest of the chain.
+        var pilots = await db.PilotPrograms.AsNoTracking().IgnoreQueryFilters().Include(p => p.Branches)
+            .Include(p => p.Decision)
+            .Where(p => versionIds.Contains(p.RecipeVersionId)
+                        && (p.State == PilotState.Running
+                            || (p.State == PilotState.Ended && p.Decision != null
+                                && p.Decision.Decision == LaunchDecisionType.Rollout)))
+            .ToListAsync(cancellationToken);
+        PilotProgram? PilotOf(BranchLaunchStatus launch) =>
+            pilots.Where(p => p.RecipeVersionId == launch.RecipeVersionId
+                              && (p.State == PilotState.Ended || p.Branches.Any(b => b.BranchId == launch.BranchId)))
+                .OrderBy(p => p.State == PilotState.Running ? 0 : 1).ThenByDescending(p => p.Id).FirstOrDefault();
 
         return
         [
@@ -97,12 +118,15 @@ public sealed class LaunchStatusService(IBrewForgeDbContext db, LaunchHistory hi
                 {
                     var branch = branches.GetValueOrDefault(launch.BranchId);
                     var recipe = recipes.GetValueOrDefault(launch.RecipeId);
+                    var pilot = PilotOf(launch);
                     return new BranchLaunchStatusDto(launch.Id, launch.BranchId, branch?.BranchCode, branch?.Name,
                         launch.RecipeId, recipe?.RecipeCode, recipe?.Name, recipe?.Origin, launch.RecipeVersionId,
                         launch.RecipeVersionId is { } versionId && versionNos.TryGetValue(versionId, out var no) ? no : null,
                         launch.Status, launch.MinCertifiedStaff, launch.CertifiedCount, launch.CoverageMet,
                         Math.Max(0, launch.MinCertifiedStaff - launch.CertifiedCount), launch.LiveSince,
-                        launch.BranchConfirmedAt);
+                        launch.BranchConfirmedAt,
+                        launch.BranchConfirmedBy is { } by ? confirmers.GetValueOrDefault(by) : null,
+                        pilot?.Id, pilot?.Name, pilot?.State, pilot?.EndDate);
                 })
                 .OrderBy(row => row.BranchCode).ThenBy(row => row.RecipeCode),
         ];

@@ -128,14 +128,14 @@ public sealed class PracticalVideoApiTests(BrewForgeApiFactory factory)
     }
 
     [Fact]
-    public async Task BR_14_the_trainee_never_uploads_the_recording_of_their_own_practical()
+    public async Task Trainee_uploads_the_recording_of_their_own_practical_only_after_passing_the_quiz()
     {
-        // A trainer taking the course holds the role that uploads recordings, but not of their own practical.
-        var learner = await factory.NewEligibleLearnerAsync(TestUsers.Trainer);
+        // The trainee films their own practical to hand it in, but only once the quiz is passed.
+        var learner = await factory.NewEligibleLearnerAsync();
         var stored = StoredFiles();
 
-        await (await factory.UploadPracticalVideoAsync(learner, uploader: TestUsers.Trainer))
-            .ShouldBeErrorAsync(HttpStatusCode.Forbidden, rule: "BR-14");
+        await (await factory.UploadPracticalVideoAsync(learner, uploader: TestUsers.Trainee))
+            .ShouldBeErrorAsync(HttpStatusCode.Conflict, rule: "PRACTICAL_SUBMISSION");
 
         Assert.False(await factory.WithDbAsync(db => db.PracticalVideos.AnyAsync(v => v.EnrollmentId == learner.EnrollmentId)));
         Assert.Equal(stored, StoredFiles());

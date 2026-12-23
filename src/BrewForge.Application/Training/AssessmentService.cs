@@ -40,14 +40,21 @@ public sealed record PracticalVideoDto(long Id, long EnrollmentId, long Uploaded
 /// <summary>A recording as it is served: its content and what the response says about it.</summary>
 public sealed record PracticalVideoContent(Stream Content, string ContentType, string FileName);
 
-public sealed record PracticalEvaluationRequest(long? PracticalVideoId, IReadOnlyList<ChecklistMarkRequest>? Items);
+/// <summary>
+/// <c>submissionId</c> grades what the trainee handed in; without it the
+/// practical was observed in person and <c>practicalVideoId</c> names the
+/// trainer's recording.
+/// </summary>
+public sealed record PracticalEvaluationRequest(long? PracticalVideoId, IReadOnlyList<ChecklistMarkRequest>? Items,
+    long? SubmissionId = null, string? Comment = null);
 
 /// <summary>An item is named by <c>recipeStepId</c>, or by <c>lessonId</c> on a course that is built from no recipe.</summary>
 public sealed record ChecklistMarkRequest(long? RecipeStepId, long? LessonId, bool? Passed, string? Note);
 
 public sealed record PracticalEvaluationDto(long Id, long EnrollmentId, long EvaluatedBy, bool Passed,
     DateTimeOffset EvaluatedAt, IReadOnlyList<ChecklistMark> Items, long? PracticalVideoId,
-    EnrollmentState EnrollmentState, long? CertificateId);
+    EnrollmentState EnrollmentState, long? CertificateId, long? SubmissionId = null, string? Comment = null,
+    PracticalReviewStatus? ReviewStatus = null);
 
 // ---------------------------------------------------------------- certificates
 
@@ -125,6 +132,12 @@ public sealed class AssessmentService(IBrewForgeDbContext db, CourseService cour
         {
             await NotifyTrainingManagersAsync(enrollment, course, cancellationToken);
         }
+        if (result.Attempt.Passed)
+        {
+            db.Notify(enrollment.UserId, PracticalNotices.QuizPassed,
+                $"You passed the quiz of '{course.Title}'. Next: hand in your practical (self-assessment or video) for your trainer to grade.",
+                clock.GetUtcNow(), new { enrollmentId = enrollment.Id });
+        }
         var certificate = await CertifyAsync(enrollment, course, cancellationToken);
 
         return ToDto(result.Attempt, result.PassScore, enrollment.RetakesLeft(rules), enrollment.State, certificate?.Id);
@@ -157,7 +170,8 @@ public sealed class AssessmentService(IBrewForgeDbContext db, CourseService cour
         var enrollment = await learning.FindAsync(enrollmentId, ownerOnly: false, cancellationToken);
         var course = await courses.FindAsync(enrollment.CourseId, cancellationToken);
         var uploaderId = currentUser.RequireUserId();
-        var runsThePractical = await RunsThePracticalAsync(enrollment, uploaderId, cancellationToken);
+        var runsThePractical = uploaderId == enrollment.UserId
+                               || await RunsThePracticalAsync(enrollment, uploaderId, cancellationToken);
 
         enrollment.EnsureAcceptsPracticalVideo(course, uploaderId, runsThePractical);
         var (extension, contentType) = PracticalVideo.Format(fileName);
@@ -215,7 +229,7 @@ public sealed class AssessmentService(IBrewForgeDbContext db, CourseService cour
     /// the class or teaches one of its sessions. An enrolment that belongs
     /// to no class has no such person, so any trainer may run its practical.
     /// </summary>
-    private async Task<bool> RunsThePracticalAsync(Enrollment enrollment, long userId,
+    internal async Task<bool> RunsThePracticalAsync(Enrollment enrollment, long userId,
         CancellationToken cancellationToken)
     {
         if (enrollment.TrainingClassId is not { } classId) return true;
@@ -258,17 +272,37 @@ public sealed class AssessmentService(IBrewForgeDbContext db, CourseService cour
             throw DomainException.Validation("The evaluation names a recording that is not one of this enrolment.",
                 new ErrorDetail("practicalVideoId", "is not a recording of this enrolment"));
         }
-        var evaluation = enrollment.EvaluatePractical(course, currentUser.RequireUserId(),
+        var submission = enrollment.PracticalSubmissions.SingleOrDefault(s => s.Id == request.SubmissionId);
+        if (request.SubmissionId is not null && submission is null)
+        {
+            throw DomainException.Validation("The evaluation names a submission that is not one of this enrolment.",
+                new ErrorDetail("submissionId", "is not a submission of this enrolment"));
+        }
+        var evaluatorId = currentUser.RequireUserId();
+        if (submission is not null && !await RunsThePracticalAsync(enrollment, evaluatorId, cancellationToken))
+        {
+            throw DomainException.Forbidden(PracticalSubmission.Rule,
+                "A submission is graded by a trainer who runs the practical of this class.");
+        }
+        var evaluation = enrollment.EvaluatePractical(course, evaluatorId,
             [.. items.Select(i => new ChecklistMark(bySteps ? i.RecipeStepId : null, i.Passed!.Value,
                 string.IsNullOrWhiteSpace(i.Note) ? null : i.Note.Trim(), bySteps ? null : i.LessonId))],
-            checklist, video, clock.GetUtcNow());
+            checklist, video, clock.GetUtcNow(), submission, request.Comment);
 
         db.Audit(AuditEntities.Enrollment, () => enrollment.Id, AuditActions.PracticalEvaluation,
-            new { evaluation.Passed, items = items.Count, traineeId = enrollment.UserId, practicalVideoId = video?.Id });
+            new
+            {
+                evaluation.Passed, items = items.Count, traineeId = enrollment.UserId,
+                practicalVideoId = evaluation.Video?.Id, submissionId = submission?.Id,
+                reviewStatus = evaluation.ReviewStatus?.ToString().ToUpperInvariant(),
+            });
+        await db.SaveChangesAsync(cancellationToken);
+        await NotifyGradedAsync(enrollment, course, evaluation, cancellationToken);
         var certificate = await CertifyAsync(enrollment, course, cancellationToken);
 
         return new PracticalEvaluationDto(evaluation.Id, enrollment.Id, evaluation.EvaluatedBy, evaluation.Passed,
-            evaluation.EvaluatedAt, evaluation.Marks(), evaluation.PracticalVideoId, enrollment.State, certificate?.Id);
+            evaluation.EvaluatedAt, evaluation.Marks(), evaluation.PracticalVideoId, enrollment.State, certificate?.Id,
+            evaluation.SubmissionId, evaluation.Comment, evaluation.ReviewStatus);
     }
 
     public async Task<IReadOnlyList<CertificateDto>> MyCertificatesAsync(CancellationToken cancellationToken)
@@ -294,7 +328,7 @@ public sealed class AssessmentService(IBrewForgeDbContext db, CourseService cour
     /// certificate if it now can (BR-21). Issuing recounts the certified
     /// staff of the trainee's branch for the launch gate.
     /// </summary>
-    private async Task<Certificate?> CertifyAsync(Enrollment enrollment, Course course,
+    internal async Task<Certificate?> CertifyAsync(Enrollment enrollment, Course course,
         CancellationToken cancellationToken)
     {
         var owned = await db.Certificates.Where(c => c.UserId == enrollment.UserId && c.CourseId == course.Id)
@@ -321,6 +355,37 @@ public sealed class AssessmentService(IBrewForgeDbContext db, CourseService cour
         await db.SaveChangesAsync(cancellationToken);
         return certificate;
     }
+
+    /// <summary>The trainee learns the verdict; a pass also goes to every Training Manager for approval.</summary>
+    private async Task NotifyGradedAsync(Enrollment enrollment, Course course, PracticalEvaluation evaluation,
+        CancellationToken cancellationToken)
+    {
+        var now = clock.GetUtcNow();
+        var context = new { enrollmentId = enrollment.Id, practicalEvaluationId = evaluation.Id };
+        if (evaluation.Passed)
+        {
+            db.Notify(enrollment.UserId, PracticalNotices.Graded,
+                $"Your practical on '{course.Title}' passed. It now waits for the Training Manager's approval.",
+                now, new { enrollmentId = enrollment.Id });
+            foreach (var managerId in await ActiveUsersAsync(RoleName.TrainingManager, cancellationToken))
+            {
+                db.Notify(managerId, PracticalNotices.AwaitingApproval,
+                    $"A passed practical on '{course.Title}' waits for your approval before the certificate is issued.",
+                    now, context);
+            }
+        }
+        else
+        {
+            db.Notify(enrollment.UserId, PracticalNotices.Failed,
+                $"Your practical on '{course.Title}' did not pass. Read the trainer's notes and hand it in again.",
+                now, new { enrollmentId = enrollment.Id });
+        }
+    }
+
+    internal Task<List<long>> ActiveUsersAsync(RoleName role, CancellationToken cancellationToken) =>
+        db.Users.IgnoreQueryFilters()
+            .Where(u => u.Role.RoleName == role && u.Status == UserStatus.Active)
+            .Select(u => u.Id).ToListAsync(cancellationToken);
 
     private async Task NotifyTrainingManagersAsync(Enrollment enrollment, Course course,
         CancellationToken cancellationToken)

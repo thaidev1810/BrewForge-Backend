@@ -81,7 +81,8 @@ public sealed class ImpactTests
             .. course.Modules.Single(m => m.ModuleType == ModuleType.Technique).Lessons
                 .Where(l => l.RecipeStepId is not null).Select(l => l.RecipeStepId!.Value),
         ];
-        enrollment.EvaluatePractical(course, Trainer, [.. checklist.Select(step => new ChecklistMark(step, true, null))], checklist, Video(enrollment, course), Now);
+        var evaluation = enrollment.EvaluatePractical(course, Trainer, [.. checklist.Select(step => new ChecklistMark(step, true, null))], checklist, Video(enrollment, course), Now);
+        enrollment.ReviewPractical(evaluation.Id, reviewerId: 7, approve: true, null, Now);
         return WithId(enrollment.TryCertify(course, [], Now)!, certificateId);
     }
 

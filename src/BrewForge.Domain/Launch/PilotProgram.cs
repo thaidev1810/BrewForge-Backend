@@ -192,12 +192,17 @@ public sealed class PilotProgram
         return true;
     }
 
-    /// <summary>DRAFT or RUNNING to CANCELLED: abandoned, and its version is free for another pilot.</summary>
+    /// <summary>
+    /// DRAFT to CANCELLED (WF-04): a pilot is abandoned only before it starts, and its version is free for
+    /// another. A RUNNING pilot runs to its end date; its branches are withdrawn one by one when needed.
+    /// </summary>
     public void Cancel()
     {
-        if (!IsActive)
+        if (State != PilotState.Draft)
         {
-            throw DomainException.RuleViolation(StateRule, $"A pilot that is {State.Code()} cannot be cancelled.");
+            throw DomainException.RuleViolation(StateRule,
+                $"Only a DRAFT pilot can be cancelled; this one is {State.Code()}.",
+                details: new ErrorDetail("state", $"is {State.Code()}, not DRAFT"));
         }
         State = PilotState.Cancelled;
     }
@@ -274,7 +279,8 @@ public sealed class PilotProgram
         }
         if (Decision is not null)
         {
-            throw DomainException.RuleViolation("BR-27",
+            // WF-04 stage 6: the decision is taken once and never again (BR-28 of the flow).
+            throw DomainException.RuleViolation("BR-28",
                 $"The decision of this pilot was already recorded: {Decision.Decision.Code()}.",
                 details: new ErrorDetail("decision", "was already recorded"));
         }

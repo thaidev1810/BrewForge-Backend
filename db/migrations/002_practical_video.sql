@@ -37,7 +37,8 @@ CREATE UNIQUE INDEX IF NOT EXISTS ux_praceval_video ON practical_evaluation(prac
 -- New evaluations must name their video; the rows that were already there are left as they are.
 DO $$
 BEGIN
-    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'practical_evaluation_video_required') THEN
+    -- 016 replaced it with practical_evaluation_evidence_required.
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname IN ('practical_evaluation_video_required', 'practical_evaluation_evidence_required')) THEN
         ALTER TABLE practical_evaluation
             ADD CONSTRAINT practical_evaluation_video_required CHECK (practical_video_id IS NOT NULL) NOT VALID;
     END IF;

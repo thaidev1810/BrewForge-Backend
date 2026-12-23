@@ -223,23 +223,23 @@ public sealed class TrendService(
                 var parts = new List<ScorePartDto>();
                 var inSeason = idea.Seasons.Where(seasonCodes.Contains).ToList();
                 parts.Add(inSeason.Count > 0
-                    ? new ScorePartDto("Đúng mùa", 40, $"Hợp mùa {string.Join(", ", seasons.Where(s => inSeason.Contains(s.Code)).Select(s => s.Name))}")
-                    : new ScorePartDto("Đúng mùa", 0, $"Món cho mùa {string.Join(", ", idea.Seasons.Select(c => SeasonCalendar.Find(c)?.Name ?? c))}"));
+                    ? new ScorePartDto(Lang.T("Đúng mùa", "In season"), 40, Lang.T("Hợp mùa ", "Fits ") + string.Join(", ", seasons.Where(s => inSeason.Contains(s.Code)).Select(s => SeasonCalendar.Localized(s).Name)))
+                    : new ScorePartDto(Lang.T("Đúng mùa", "In season"), 0, Lang.T("Món cho mùa ", "Made for ") + string.Join(", ", idea.Seasons.Select(c => SeasonCalendar.Find(c) is { } found ? SeasonCalendar.Localized(found).Name : c))));
 
                 var searched = idea.Keywords.Where(trendWords.Contains).ToList();
-                parts.Add(new ScorePartDto("Xu hướng tìm kiếm", Math.Min(30, searched.Count * 15),
+                parts.Add(new ScorePartDto(Lang.T("Xu hướng tìm kiếm", "Search trend"), Math.Min(30, searched.Count * 15),
                     searched.Count > 0
-                        ? $"Đang được tìm/nhắc tới: {string.Join(", ", searched)}"
-                        : external.Reachable ? "Không trùng từ khóa đang hot" : "Chưa đọc được nguồn xu hướng bên ngoài"));
+                        ? Lang.T("Đang được tìm/nhắc tới: ", "Being searched/mentioned: ") + string.Join(", ", searched)
+                        : external.Reachable ? Lang.T("Không trùng từ khóa đang hot", "No match with hot keywords") : Lang.T("Chưa đọc được nguồn xu hướng bên ngoài", "External trend sources could not be read")));
 
                 var rising = idea.Ingredients.Select(u => u.Code).Distinct().Where(risingIngredients.Contains).ToList();
-                parts.Add(new ScorePartDto("Nguyên liệu bán chạy", Math.Min(20, rising.Count * 10),
+                parts.Add(new ScorePartDto(Lang.T("Nguyên liệu bán chạy", "Rising ingredients"), Math.Min(20, rising.Count * 10),
                     rising.Count > 0
-                        ? $"Món có {string.Join(", ", rising.Select(c => catalog.TryGetValue(c, out var i) ? i.Name : c))} đang tăng doanh số"
-                        : "Nguyên liệu chưa có tín hiệu tăng trong doanh số"));
+                        ? Lang.T("Món có {0} đang tăng doanh số", "Uses {0}, rising in sales").Replace("{0}", string.Join(", ", rising.Select(c => catalog.TryGetValue(c, out var i) ? i.Name : c)))
+                        : Lang.T("Nguyên liệu chưa có tín hiệu tăng trong doanh số", "No ingredient is rising in sales yet")));
 
                 var isNew = !existingNames.Contains(Normalize(idea.Name));
-                parts.Add(new ScorePartDto("Món mới", isNew ? 10 : 0, isNew ? "Chưa có trên menu" : "Đã có món trùng tên"));
+                parts.Add(new ScorePartDto(Lang.T("Món mới", "New item"), isNew ? 10 : 0, isNew ? Lang.T("Chưa có trên menu", "Not on the menu yet") : Lang.T("Đã có món trùng tên", "A drink with this name exists")));
 
                 var lines = idea.Ingredients.Select(u =>
                 {
@@ -254,21 +254,22 @@ public sealed class TrendService(
                     ? Math.Round((double)((idea.SuggestedPriceVnd - estimated) / idea.SuggestedPriceVnd) * 100, 1)
                     : null;
                 var marginPoints = complete && margin >= 60 ? 10 : 0;
-                parts.Add(new ScorePartDto("Biên lợi nhuận", marginPoints,
+                parts.Add(new ScorePartDto(Lang.T("Biên lợi nhuận", "Margin"), marginPoints,
                     complete
-                        ? $"Biên ước tính {margin:0.#}% với giá {idea.SuggestedPriceVnd:N0} đ"
-                        : "Một số nguyên liệu chưa có giá trong mô hình chi phí, biên chỉ là ước tính một phần"));
+                        ? Lang.T($"Biên ước tính {margin:0.#}% với giá {idea.SuggestedPriceVnd:N0} đ", $"Estimated margin {margin:0.#}% at {idea.SuggestedPriceVnd:N0} đ")
+                        : Lang.T("Một số nguyên liệu chưa có giá trong mô hình chi phí, biên chỉ là ước tính một phần", "Some ingredients have no cost yet, so the margin is a partial estimate")));
 
                 var missing = idea.Ingredients.Select(u => u.Code).Distinct().Where(c => !catalog.ContainsKey(c)).ToList();
                 var code = DraftCode(idea);
                 var order = 0;
+                var english = Lang.IsEnglish && RecipeIdeas.English.TryGetValue(idea.Key, out var en) ? en : ((string, string)?)null;
                 return new RecipeSuggestionDto(
                     idea.Key,
-                    idea.Name,
+                    english?.Item1 ?? idea.Name,
                     idea.Category.Code(),
                     idea.Hot,
                     idea.Seasons,
-                    idea.Pitch,
+                    english?.Item2 ?? idea.Pitch,
                     parts.Sum(p => p.Points),
                     parts,
                     idea.SuggestedPriceVnd,
@@ -309,7 +310,11 @@ public sealed class TrendService(
     private static double? Growth(int now, int before) =>
         before == 0 ? (now == 0 ? 0 : null) : Math.Round((now - before) * 100.0 / before, 1);
 
-    private static SeasonDto ToDto(Season s) => new(s.Code, s.Name, s.Weather, s.Leaning, s.Keywords);
+    private static SeasonDto ToDto(Season season)
+    {
+        var s = SeasonCalendar.Localized(season);
+        return new(s.Code, s.Name, s.Weather, s.Leaning, s.Keywords);
+    }
 
     /// <summary>Vietnamese letters with their accents taken off. Works without ICU (invariant globalization).</summary>
     private static readonly Dictionary<char, char> Plain = new()

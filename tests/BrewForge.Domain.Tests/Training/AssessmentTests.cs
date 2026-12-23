@@ -85,6 +85,12 @@ public sealed class AssessmentTests
 
     private static DomainException Refused(Action action) => Assert.Throws<DomainException>(action);
 
+    private const long Manager = 7;
+
+    /// <summary>The Training Manager approves the passed practical that awaits review.</summary>
+    private static void Approve(Enrollment enrollment, DateTimeOffset? at = null) =>
+        enrollment.ReviewPractical(enrollment.LatestPractical()!.Id, Manager, approve: true, null, at ?? Now);
+
     // ---------------------------------------------------------------- BR-32: the gate
 
     [Fact]
@@ -339,15 +345,17 @@ public sealed class AssessmentTests
     }
 
     [Fact]
-    public void BR_14_a_trainee_can_never_upload_the_recording_of_their_own_practical()
+    public void Trainee_uploads_the_recording_of_their_own_practical_only_after_passing_the_quiz()
     {
         var course = PublishedCourse();
         var enrollment = Eligible(course);
 
         var refusal = Refused(() => Video(enrollment, course, uploader: Trainee));
-
-        Assert.Equal((ErrorKind.Forbidden, "BR-14"), (refusal.Kind, refusal.Rule));
+        Assert.Equal((ErrorKind.RuleViolation, PracticalSubmission.Rule), (refusal.Kind, refusal.Rule));
         Assert.Empty(enrollment.PracticalVideos);
+
+        enrollment.AttemptQuiz(course, Answers(5), Attended, Rules, Now);
+        Assert.Equal(Trainee, Video(enrollment, course, uploader: Trainee).UploadedBy);
     }
 
     [Fact]
@@ -426,7 +434,9 @@ public sealed class AssessmentTests
         var evaluation = typeof(PracticalEvaluation).GetProperties().Select(p => p.Name).Order();
         var mark = typeof(ChecklistMark).GetProperties().Select(p => p.Name).Order();
 
-        Assert.Equal(["ChecklistJson", "EnrollmentId", "EvaluatedAt", "EvaluatedBy", "Id", "Passed", "PracticalVideoId", "Video"], evaluation);
+        // The comment and the review are what people wrote and decided; still nothing a machine scored.
+        Assert.Equal(["AwaitsReview", "ChecklistJson", "Comment", "EnrollmentId", "EvaluatedAt", "EvaluatedBy", "Id", "Passed",
+            "PracticalVideoId", "ReviewNote", "ReviewStatus", "ReviewedAt", "ReviewedBy", "Submission", "SubmissionId", "Video"], evaluation);
         Assert.Equal(["LessonId", "Note", "Passed", "RecipeStepId"], mark);
     }
 
@@ -451,8 +461,12 @@ public sealed class AssessmentTests
         practicalFailed.EvaluatePractical(course, Trainer, Marks(course, passed: false), Checklist(course), Video(practicalFailed, course), Now);
         Assert.Null(practicalFailed.TryCertify(course, [], Now));
 
-        // The practical is observed again and passes: now all three conditions hold.
+        // The practical is observed again and passes: it still waits for the Training Manager...
         practicalFailed.EvaluatePractical(course, Trainer, Marks(course), Checklist(course), Video(practicalFailed, course), Now.AddHours(1));
+        Assert.Null(practicalFailed.TryCertify(course, [], Now.AddHours(1)));
+
+        // ...whose approval completes the conditions.
+        Approve(practicalFailed);
         Assert.NotNull(practicalFailed.TryCertify(course, [], Now.AddHours(1)));
     }
 
@@ -464,6 +478,7 @@ public sealed class AssessmentTests
         var enrollment = Eligible(course);
         enrollment.AttemptQuiz(course, Answers(5), Attended, Rules, Now);
         enrollment.EvaluatePractical(course, Trainer, Marks(course), Checklist(course), Video(enrollment, course), Now);
+        Approve(enrollment);
         var issuedAt = Now.AddMinutes(5);
 
         var certificate = enrollment.TryCertify(course, [], issuedAt)!;
@@ -485,7 +500,8 @@ public sealed class AssessmentTests
         var course = PublishedCourse();
         var enrollment = Eligible(course);
         enrollment.AttemptQuiz(course, Answers(5), Attended, Rules, Now);
-        enrollment.EvaluatePractical(course, Trainer, Marks(course), Checklist(course), Video(enrollment, course), Now);
+        var passed = enrollment.EvaluatePractical(course, Trainer, Marks(course), Checklist(course), Video(enrollment, course), Now);
+        enrollment.ReviewPractical(passed.Id, Manager, approve: false, "Recording cut off", Now);
         enrollment.EvaluatePractical(course, Trainer, Marks(course, passed: false), Checklist(course), Video(enrollment, course), Now.AddHours(1));
 
         Assert.Null(enrollment.TryCertify(course, [], Now.AddHours(2)));
@@ -522,6 +538,7 @@ public sealed class AssessmentTests
         var first = Eligible(oldCourse);
         first.AttemptQuiz(oldCourse, Answers(5), Attended, Rules, Now);
         first.EvaluatePractical(oldCourse, Trainer, Marks(oldCourse), Checklist(oldCourse), Video(first, oldCourse), Now);
+        Approve(first);
         var old = first.TryCertify(oldCourse, [], Now)!;
         old.FlagForRecertification(); // the version was superseded (BR-15)
 
@@ -530,6 +547,7 @@ public sealed class AssessmentTests
         var second = Eligible(rebuilt);
         second.AttemptQuiz(rebuilt, Answers(5), Attended, Rules, Now.AddDays(1));
         second.EvaluatePractical(rebuilt, Trainer, Marks(rebuilt), Checklist(rebuilt), Video(second, rebuilt), Now.AddDays(1));
+        Approve(second);
 
         var current = second.TryCertify(rebuilt, [old], Now.AddDays(1))!;
 
@@ -553,6 +571,98 @@ public sealed class AssessmentTests
 
         Assert.Equal(("BR-15", "MSG-W05"), (quiz.Rule, quiz.Code));
         Assert.Equal(("BR-15", "MSG-W02"), (practical.Rule, practical.Code));
+    }
+
+    // ---------------------------------------------------------------- the practical after the quiz
+
+    private static SelfAssessmentItem[] SelfAssessed(Course course) =>
+        [.. Checklist(course).Select(stepId => new SelfAssessmentItem(stepId, null, true, null))];
+
+    [Fact]
+    public void Stage_goes_from_quiz_to_practical_grading_review_and_certified()
+    {
+        var course = PublishedCourse();
+        var enrollment = Eligible(course);
+        Assert.Equal(CertificationStage.Quiz, enrollment.Stage());
+
+        enrollment.AttemptQuiz(course, Answers(5), Attended, Rules, Now);
+        Assert.Equal(CertificationStage.Practical, enrollment.Stage());
+
+        var video = Video(enrollment, course, uploader: Trainee);
+        var submission = enrollment.SubmitPractical(course, Trainee, SelfAssessed(course), "First try", video, Checklist(course), Now);
+        Assert.Equal(CertificationStage.Grading, enrollment.Stage());
+        Assert.Same(submission, enrollment.OpenSubmission());
+
+        var evaluation = enrollment.EvaluatePractical(course, Trainer, Marks(course), Checklist(course), null, Now, submission, "Clean pour");
+        Assert.Same(video, evaluation.Video);
+        Assert.Equal((PracticalSubmissionStatus.Graded, PracticalReviewStatus.Pending), (submission.Status, evaluation.ReviewStatus));
+        Assert.Equal(CertificationStage.Review, enrollment.Stage());
+        Assert.Null(enrollment.TryCertify(course, [], Now));
+
+        Approve(enrollment);
+        Assert.NotNull(enrollment.TryCertify(course, [], Now));
+        Assert.Equal(CertificationStage.Certified, enrollment.Stage());
+    }
+
+    [Fact]
+    public void Submission_is_handed_in_after_the_quiz_by_the_trainee_one_at_a_time()
+    {
+        var course = PublishedCourse();
+        var enrollment = Eligible(course);
+
+        Assert.Equal(PracticalSubmission.Rule,
+            Refused(() => enrollment.SubmitPractical(course, Trainee, SelfAssessed(course), null, null, Checklist(course), Now)).Rule);
+
+        enrollment.AttemptQuiz(course, Answers(5), Attended, Rules, Now);
+        Assert.Equal(ErrorKind.Forbidden,
+            Refused(() => enrollment.SubmitPractical(course, Trainer, SelfAssessed(course), null, null, Checklist(course), Now)).Kind);
+        Assert.Contains(Refused(() => enrollment.SubmitPractical(course, Trainee, [], null, null, Checklist(course), Now)).Details,
+            d => d.Field == "selfAssessment");
+        Assert.Contains(Refused(() => enrollment.SubmitPractical(course, Trainee, [SelfAssessed(course)[0]], null, null, Checklist(course), Now)).Details,
+            d => d.Field == "selfAssessment");
+
+        enrollment.SubmitPractical(course, Trainee, SelfAssessed(course), null, null, Checklist(course), Now);
+        Assert.Equal(PracticalSubmission.Rule,
+            Refused(() => enrollment.SubmitPractical(course, Trainee, SelfAssessed(course), null, null, Checklist(course), Now)).Rule);
+        // While a submission waits, the trainer grades that submission, not a practical of their own.
+        Assert.Equal(PracticalSubmission.Rule,
+            Refused(() => enrollment.EvaluatePractical(course, Trainer, Marks(course), Checklist(course), Video(enrollment, course), Now)).Rule);
+    }
+
+    [Fact]
+    public void Review_needs_a_reason_to_reject_is_never_the_trainee_and_a_rejection_reopens_the_practical()
+    {
+        var course = PublishedCourse();
+        var enrollment = Eligible(course);
+        enrollment.AttemptQuiz(course, Answers(5), Attended, Rules, Now);
+        var submission = enrollment.SubmitPractical(course, Trainee, SelfAssessed(course), null, null, Checklist(course), Now);
+        var evaluation = enrollment.EvaluatePractical(course, Trainer, Marks(course), Checklist(course), null, Now, submission);
+
+        Assert.Equal("BR-14", Refused(() => enrollment.ReviewPractical(evaluation.Id, Trainee, true, null, Now)).Rule);
+        Assert.Contains(Refused(() => enrollment.ReviewPractical(evaluation.Id, Manager, false, " ", Now)).Details, d => d.Field == "note");
+        Assert.Equal("PRACTICAL_REVIEW",
+            Refused(() => enrollment.SubmitPractical(course, Trainee, SelfAssessed(course), null, null, Checklist(course), Now)).Rule);
+
+        enrollment.ReviewPractical(evaluation.Id, Manager, false, "Missing the last step", Now);
+        Assert.Equal((PracticalReviewStatus.Rejected, "Missing the last step"), (evaluation.ReviewStatus, evaluation.ReviewNote));
+        Assert.Equal(CertificationStage.Practical, enrollment.Stage());
+        Assert.Null(enrollment.TryCertify(course, [], Now));
+        Assert.Equal("PRACTICAL_REVIEW", Refused(() => enrollment.ReviewPractical(evaluation.Id, Manager, true, null, Now)).Rule);
+    }
+
+    [Fact]
+    public void A_failed_practical_awaits_no_review()
+    {
+        var course = PublishedCourse();
+        var enrollment = Eligible(course);
+        enrollment.AttemptQuiz(course, Answers(5), Attended, Rules, Now);
+        var submission = enrollment.SubmitPractical(course, Trainee, SelfAssessed(course), null, null, Checklist(course), Now);
+
+        var failed = enrollment.EvaluatePractical(course, Trainer, Marks(course, passed: false), Checklist(course), null, Now, submission);
+
+        Assert.Null(failed.ReviewStatus);
+        Assert.Equal(CertificationStage.Practical, enrollment.Stage());
+        Assert.Equal("PRACTICAL_REVIEW", Refused(() => enrollment.ReviewPractical(failed.Id, Manager, true, null, Now)).Rule);
     }
 
     // ---------------------------------------------------------------- the readiness count

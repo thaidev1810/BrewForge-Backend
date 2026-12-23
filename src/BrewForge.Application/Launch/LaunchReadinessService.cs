@@ -45,7 +45,12 @@ public sealed class LaunchReadinessService(IBrewForgeDbContext db, LaunchHistory
             row.RecomputeCoverage(await CertifiedCountAsync(branchId, row.RecipeVersionId, cancellationToken));
         }
 
-        // A pilot keeps its own record of how far each branch is through the gate.
+        await RecomputePilotsAsync(branchId, recipeId, cancellationToken);
+    }
+
+    /// <summary>A pilot keeps its own record of how far each branch is through the gate; recounts it.</summary>
+    public async Task RecomputePilotsAsync(long branchId, long recipeId, CancellationToken cancellationToken)
+    {
         var pilots = await db.PilotPrograms.IgnoreQueryFilters().Include(p => p.Branches)
             .Where(p => (p.State == PilotState.Draft || p.State == PilotState.Running)
                         && p.Branches.Any(b => b.BranchId == branchId)
